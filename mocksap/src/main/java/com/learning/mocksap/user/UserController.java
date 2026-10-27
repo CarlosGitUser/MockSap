@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
  * Añadir métodos que reciban DTO request, deleguen al servicio y devuelvan DTO response.
  */
 @RestController
-@RequestMapping("/users")
+@RequestMapping("/auth")
 public class UserController {
 
 	private final UserService service;
@@ -22,8 +22,8 @@ public class UserController {
 		this.service = service;
 	}
 
-	@PostMapping
-	public ResponseEntity<Void> createUser(
+	@PostMapping("/register")
+	public ResponseEntity<Void> registerUser(
 			@Valid @RequestBody RegisterUserRequest request){
 		service.register(request);
 		return ResponseEntity.ok().build();
