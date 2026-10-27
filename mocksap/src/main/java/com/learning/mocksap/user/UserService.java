@@ -1,6 +1,12 @@
 package com.learning.mocksap.user;
 
+import com.learning.mocksap.common.exceptions.ResourceNotFoundException;
+import com.learning.mocksap.common.exceptions.UserAlreadyExistsException;
+import com.learning.mocksap.user.dto.request.RegisterUserRequest;
+import jakarta.validation.Valid;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Casos de uso de consulta de usuarios y perfiles.
@@ -8,4 +14,27 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class UserService {
+    private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+
+    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+    }
+
+    @Transactional
+    public void register(@Valid RegisterUserRequest request) {
+
+        if(userRepository.existsByUsername(request.username())){
+            throw new UserAlreadyExistsException(
+                    "El nombre de usuario " + request.username() + " ya existe"
+            );
+        }
+        UserEntity user = new UserEntity();
+        user.setUsername(request.username());
+        user.setPassword(passwordEncoder.encode(request.rawPassword()));
+        user.setDisplayName(request.displayName());
+
+        userRepository.save(user);
+    }
 }
