@@ -37,7 +37,7 @@ public class RefreshTokenEntity {
     @Column(name = "expires_at", updatable = false, nullable = false)
     Instant expiresAt;
 
-    @Column(name = "revoked_at", updatable = false)
+    @Column(name = "revoked_at")
     Instant revokedAt;
 
     @Column(name = "created_at", updatable = false, nullable = false)

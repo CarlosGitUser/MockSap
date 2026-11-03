@@ -8,7 +8,7 @@ import org.springframework.web.bind.annotation.RestController;
  * Añadir métodos que reciban DTO request, deleguen al servicio y devuelvan DTO response.
  */
 @RestController
-@RequestMapping("/api/conversations/{conversationId}/messages")
+@RequestMapping("/conversations/{conversationId}/messages")
 public class MessageController {
 
 	private final MessageService service;

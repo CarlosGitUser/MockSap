@@ -8,7 +8,7 @@ import org.springframework.web.bind.annotation.RestController;
  * Añadir métodos que reciban DTO request, deleguen al servicio y devuelvan DTO response.
  */
 @RestController
-@RequestMapping("/api/attachments")
+@RequestMapping("/attachments")
 public class AttachmentController {
 
 	private final AttachmentService service;

@@ -8,7 +8,7 @@ import org.springframework.web.bind.annotation.RestController;
  * Añadir métodos que reciban DTO request, deleguen al servicio y devuelvan DTO response.
  */
 @RestController
-@RequestMapping("/api/auth")
+@RequestMapping("/auth")
 public class AuthController {
 
 	private final AuthService service;
