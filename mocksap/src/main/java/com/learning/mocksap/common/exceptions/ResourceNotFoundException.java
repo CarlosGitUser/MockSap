@@ -1,7 +1,7 @@
 package com.learning.mocksap.common.exceptions;
 
 public class ResourceNotFoundException extends RuntimeException {
-    private String code;
+    private final String code;
     public ResourceNotFoundException(String code, String message) {
         super(message);
         this.code = code;
