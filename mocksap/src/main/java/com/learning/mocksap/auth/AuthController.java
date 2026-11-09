@@ -8,9 +8,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
 
@@ -33,10 +31,29 @@ public class AuthController {
 		return ResponseEntity.ok().build();
 	}
 
+	@PostMapping("/login")
 	public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request){
 		AuthResponse result = service.authenticate(request);
 
-		ResponseCookie cookie = ResponseCookie.from("refreshToken", result.accessToken())
+		ResponseCookie cookie = ResponseCookie.from("refreshToken", result.rawRefreshToken())
+				.httpOnly(true)
+				.secure(false)
+				.path("/api/v1/auth")
+				.maxAge(Duration.ofDays(30))
+				.sameSite("Strict")
+				.build();
+		return ResponseEntity.ok()
+				.header(HttpHeaders.SET_COOKIE, cookie.toString())
+				.body(new LoginResponse(result.accessToken(), result.user()));
+	}
+
+	@PostMapping("/refresh")
+	public ResponseEntity<LoginResponse> refresh(
+			@CookieValue(name = "refreshToken", required = true) String rawRefreshToken
+	){
+		AuthResponse result = service.refresh(rawRefreshToken);
+
+		ResponseCookie cookie = ResponseCookie.from("refreshToken", result.rawRefreshToken())
 				.httpOnly(true)
 				.secure(false)
 				.path("/api/v1/auth")

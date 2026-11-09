@@ -3,8 +3,9 @@ package com.learning.mocksap.auth;
 import com.learning.mocksap.auth.dto.request.LoginRequest;
 import com.learning.mocksap.auth.dto.request.RegisterRequest;
 import com.learning.mocksap.auth.dto.response.AuthResponse;
-import com.learning.mocksap.common.exceptions.ResourceNotFoundException;
+import com.learning.mocksap.common.exceptions.InvalidTokenException;
 import com.learning.mocksap.common.exceptions.UserAlreadyExistsException;
+import com.learning.mocksap.common.helper.TokenHasher;
 import com.learning.mocksap.user.UserEntity;
 import com.learning.mocksap.user.UserRepository;
 import com.learning.mocksap.user.dto.UserDto;
@@ -14,6 +15,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -49,7 +52,7 @@ public class AuthService {
         userRepository.save(user);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public AuthResponse authenticate(@Valid LoginRequest login){
         UserEntity user = userRepository.findByUsername(login.username())
                 .orElseThrow(() -> new BadCredentialsException("Credenciales invalidas"));
@@ -61,7 +64,7 @@ public class AuthService {
         String accessToken = jwtService.generateAccessToken(user.getId(), user.getUsername());
 
         String rawRefreshToken = UUID.randomUUID().toString();
-        String hashedToken = passwordEncoder.encode(rawRefreshToken);
+        String hashedToken = TokenHasher.hashToken(rawRefreshToken);
 
         RefreshTokenEntity token = new RefreshTokenEntity();
         token.setUser(user);
@@ -69,5 +72,47 @@ public class AuthService {
         token.setFamilyId(UUID.randomUUID());
         tokenRepository.save(token);
         return new AuthResponse(accessToken, rawRefreshToken, UserDto.fromEntity(user));
+    }
+
+    @Transactional
+    protected RefreshTokenEntity verifyToken(String rawRefreshToken){
+        String hashIncomingToken = TokenHasher.hashToken(rawRefreshToken);
+
+        RefreshTokenEntity token = tokenRepository.findByTokenHash(hashIncomingToken)
+                .orElseThrow(() -> new InvalidTokenException("Token no valido"));
+
+        if(token.getExpiresAt().isBefore(Instant.now())){
+            throw new InvalidTokenException("Token expirado, vuelve a iniciar sesion");
+        }
+
+        if(token.getRevokedAt() != null){
+            List<RefreshTokenEntity> tokens = tokenRepository.findAllByFamilyId(token.getFamilyId());
+            for(RefreshTokenEntity invalid : tokens){
+                if(invalid.revokedAt == null){
+                    invalid.setRevokedAt();
+                }
+            }
+            tokenRepository.saveAll(tokens);
+            throw new SecurityException("Reuso de token detectado");
+        }
+        return token;
+    }
+    @Transactional
+    public AuthResponse refresh(String rawRefreshToken) {
+
+        RefreshTokenEntity token = verifyToken(rawRefreshToken);
+        token.setRevokedAt();
+
+        String newRawRefreshToken = UUID.randomUUID().toString();
+        String hashedNewRefreshToken = TokenHasher.hashToken(newRawRefreshToken);
+
+        RefreshTokenEntity newToken = new RefreshTokenEntity();
+        newToken.setTokenHash(hashedNewRefreshToken);
+        newToken.setFamilyId(token.getFamilyId());
+        newToken.setUser(token.getUser());
+        tokenRepository.save(newToken);
+
+        String accessToken = jwtService.generateAccessToken(token.getUser().getId(), token.getUser().getUsername());
+        return new AuthResponse(accessToken, newRawRefreshToken, UserDto.fromEntity(token.getUser()));
     }
 }
