@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.learning.mocksap.auth.JwtService;
@@ -17,6 +19,10 @@ import java.security.Principal;
 import java.time.Instant;
 import java.util.Date;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import jakarta.servlet.http.Cookie;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -32,6 +38,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -43,7 +50,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 class MocksapApplicationTests {
 
 	static final String TEST_SECRET = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
-	private static final String CONTEXT_PATH = "/api/v1";
+	private static final String CONTEXT_PATH = "/api";
 
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
@@ -130,14 +137,29 @@ class MocksapApplicationTests {
 		mvc.perform(post(CONTEXT_PATH + "/auth/register").contextPath(CONTEXT_PATH)
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
-						{"username":"security_test", "rawPassword":"test-user-password", "displayName":"Prueba"}
+						{"username":"security_test", "password":"test-user-password", "displayName":"Prueba"}
 						"""))
-				.andExpect(status().isOk());
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.username").value("security_test"))
+				.andExpect(jsonPath("$.displayName").value("Prueba"))
+				.andExpect(jsonPath("$.password").doesNotExist());
 		entityManager.flush();
 		String password = jdbcTemplate.queryForObject(
 				"SELECT password_hash FROM users WHERE username = ?", String.class, "security_test");
 		assertThat(password).startsWith("{bcrypt}").isNotEqualTo("test-user-password");
 		assertThat(passwordEncoder.matches("test-user-password", password)).isTrue();
+
+		mvc.perform(post(CONTEXT_PATH + "/auth/login").contextPath(CONTEXT_PATH)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"username":"security_test", "password":"test-user-password"}
+						"""))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.accessToken").isNotEmpty())
+				.andExpect(jsonPath("$.user.username").value("security_test"))
+				.andExpect(jsonPath("$.rawRefreshToken").doesNotExist())
+				.andExpect(cookie().httpOnly("refreshToken", true))
+				.andExpect(cookie().path("refreshToken", "/api/auth"));
 	}
 
 	@Test
@@ -150,9 +172,80 @@ class MocksapApplicationTests {
 		mvc.perform(post(CONTEXT_PATH + "/auth/register").contextPath(CONTEXT_PATH)
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
-						{"username":"existing_user", "rawPassword":"test-user-password"}
+						{"username":"existing_user", "password":"test-user-password", "displayName":"Prueba"}
 						"""))
 				.andExpect(status().isConflict());
+	}
+
+	@Test
+	void refreshReuseRevokesOnlyItsFamily() throws Exception {
+		Cookie original = loginForRefresh("refresh_reuse");
+		Cookie otherFamily = loginForRefresh("refresh_reuse");
+
+		mvc.perform(post(CONTEXT_PATH + "/auth/refresh").contextPath(CONTEXT_PATH))
+				.andExpect(status().isUnauthorized());
+		Cookie successor = refreshWith(original)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.accessToken").isNotEmpty())
+				.andExpect(jsonPath("$.user").doesNotExist())
+				.andExpect(jsonPath("$.rawRefreshToken").doesNotExist())
+				.andExpect(cookie().path("refreshToken", "/api/auth"))
+				.andReturn().getResponse().getCookie("refreshToken");
+		assertThat(successor.getValue()).isNotEqualTo(original.getValue());
+
+		refreshWith(original).andExpect(status().isUnauthorized());
+		refreshWith(successor).andExpect(status().isUnauthorized());
+		refreshWith(otherFamily).andExpect(status().isOk());
+	}
+
+	@Test
+	void concurrentRefreshIssuesOneSuccessor() throws Exception {
+		Cookie original = loginForRefresh("refresh_concurrent");
+		CountDownLatch ready = new CountDownLatch(2);
+		CountDownLatch start = new CountDownLatch(1);
+
+		try (var executor = Executors.newFixedThreadPool(2)) {
+			var first = executor.submit(() -> {
+				ready.countDown();
+				assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+				return refreshWith(original).andReturn().getResponse();
+			});
+			var second = executor.submit(() -> {
+				ready.countDown();
+				assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+				return refreshWith(original).andReturn().getResponse();
+			});
+			assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+			start.countDown();
+
+			var firstResponse = first.get(10, TimeUnit.SECONDS);
+			var secondResponse = second.get(10, TimeUnit.SECONDS);
+			assertThat(new int[]{firstResponse.getStatus(), secondResponse.getStatus()})
+					.containsExactlyInAnyOrder(200, 401);
+			var successful = firstResponse.getStatus() == 200 ? firstResponse : secondResponse;
+			refreshWith(successful.getCookie("refreshToken")).andExpect(status().isUnauthorized());
+		}
+	}
+
+	private Cookie loginForRefresh(String username) throws Exception {
+		if (!userRepository.existsByUsername(username)) {
+			UserEntity user = new UserEntity();
+			user.setUsername(username);
+			user.setPassword(passwordEncoder.encode("test-user-password"));
+			userRepository.save(user);
+		}
+		return mvc.perform(post(CONTEXT_PATH + "/auth/login").contextPath(CONTEXT_PATH)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"username":"%s", "password":"test-user-password"}
+						""".formatted(username)))
+				.andExpect(status().isOk())
+				.andReturn().getResponse().getCookie("refreshToken");
+	}
+
+	private ResultActions refreshWith(Cookie token) throws Exception {
+		return mvc.perform(post(CONTEXT_PATH + "/auth/refresh").contextPath(CONTEXT_PATH)
+				.cookie(token));
 	}
 
 	@Test

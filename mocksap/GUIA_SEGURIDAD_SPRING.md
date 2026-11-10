@@ -319,7 +319,7 @@ Propuesta de responsabilidades:
 | `UserRepository` | Buscar al usuario por su nombre normalizado |
 | `AuthService` | Verificar credenciales, emitir tokens y persistir la sesión renovable |
 | `AuthController` | Leer la petición y escribir DTO de respuesta y cookie |
-| `AccessTokenResponse` o equivalente | Exponer el access token y los datos públicos necesarios |
+| `AuthResponse` o equivalente | Exponer el access token y los datos públicos necesarios |
 
 La búsqueda podría comenzar agregando `Optional<UserEntity> findByUsername(String username)` al repositorio. El método todavía no existe.
 

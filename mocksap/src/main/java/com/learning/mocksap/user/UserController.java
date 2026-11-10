@@ -1,7 +1,9 @@
 package com.learning.mocksap.user;
 
 import com.learning.mocksap.user.dto.request.RegisterUserRequest;
+import com.learning.mocksap.user.dto.UserDto;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -23,9 +25,8 @@ public class UserController {
 	}
 
 	@PostMapping("/register")
-	public ResponseEntity<Void> registerUser(
+	public ResponseEntity<UserDto> registerUser(
 			@Valid @RequestBody RegisterUserRequest request){
-		service.register(request);
-		return ResponseEntity.ok().build();
+		return ResponseEntity.status(HttpStatus.CREATED).body(service.register(request));
 	}
 }

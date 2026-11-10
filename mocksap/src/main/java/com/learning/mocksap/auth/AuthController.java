@@ -1,11 +1,12 @@
 package com.learning.mocksap.auth;
 
 import com.learning.mocksap.auth.dto.request.LoginRequest;
-import com.learning.mocksap.auth.dto.request.RegisterRequest;
 import com.learning.mocksap.auth.dto.response.AuthResponse;
 import com.learning.mocksap.auth.dto.response.LoginResponse;
+import com.learning.mocksap.auth.dto.response.RefreshResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -13,7 +14,7 @@ import org.springframework.web.bind.annotation.*;
 import java.time.Duration;
 
 /**
- * Entrada HTTP para registro, inicio de sesión, renovación y cierre de sesión.
+ * Entrada HTTP para inicio de sesión, renovación y cierre de sesión.
  * Añadir métodos que reciban DTO request, deleguen al servicio y devuelvan DTO response.
  */
 @RestController
@@ -26,11 +27,6 @@ public class AuthController {
 		this.service = service;
 	}
 
-	public ResponseEntity<Void> registerUser(@Valid @RequestBody RegisterRequest request){
-		service.register(request);
-		return ResponseEntity.ok().build();
-	}
-
 	@PostMapping("/login")
 	public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request){
 		AuthResponse result = service.authenticate(request);
@@ -38,7 +34,7 @@ public class AuthController {
 		ResponseCookie cookie = ResponseCookie.from("refreshToken", result.rawRefreshToken())
 				.httpOnly(true)
 				.secure(false)
-				.path("/api/v1/auth")
+				.path("/api/auth")
 				.maxAge(Duration.ofDays(30))
 				.sameSite("Strict")
 				.build();
@@ -48,20 +44,23 @@ public class AuthController {
 	}
 
 	@PostMapping("/refresh")
-	public ResponseEntity<LoginResponse> refresh(
-			@CookieValue(name = "refreshToken", required = true) String rawRefreshToken
+	public ResponseEntity<RefreshResponse> refresh(
+			@CookieValue(name = "refreshToken", required = false) String rawRefreshToken
 	){
-		AuthResponse result = service.refresh(rawRefreshToken);
+		AuthResponse result = service.refresh(rawRefreshToken).orElse(null);
+		if (result == null) {
+			return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+		}
 
 		ResponseCookie cookie = ResponseCookie.from("refreshToken", result.rawRefreshToken())
 				.httpOnly(true)
 				.secure(false)
-				.path("/api/v1/auth")
+				.path("/api/auth")
 				.maxAge(Duration.ofDays(30))
 				.sameSite("Strict")
 				.build();
 		return ResponseEntity.ok()
 				.header(HttpHeaders.SET_COOKIE, cookie.toString())
-				.body(new LoginResponse(result.accessToken(), result.user()));
+				.body(new RefreshResponse(result.accessToken()));
 	}
 }

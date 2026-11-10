@@ -1,6 +1,8 @@
 package com.learning.mocksap.auth;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -17,5 +19,9 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshTokenEntity
 
     Optional<RefreshTokenEntity> findByTokenHash(String tokenHash);
 
-    List<RefreshTokenEntity> findAllByFamilyId(UUID familyId);
+    @Query("select t.user.id from RefreshTokenEntity t where t.tokenHash = :hash")
+    Optional<UUID> findOwnerIdByTokenHash(@Param("hash") String hash);
+
+    List<RefreshTokenEntity> findAllByUserIdAndFamilyIdAndRevokedAtIsNull(
+            UUID userId, UUID familyId);
 }

@@ -1,7 +1,7 @@
 package com.learning.mocksap.user;
 
-import com.learning.mocksap.common.exceptions.ResourceNotFoundException;
 import com.learning.mocksap.common.exceptions.UserAlreadyExistsException;
+import com.learning.mocksap.user.dto.UserDto;
 import com.learning.mocksap.user.dto.request.RegisterUserRequest;
 import jakarta.validation.Valid;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -23,7 +23,7 @@ public class UserService {
     }
 
     @Transactional
-    public void register(@Valid RegisterUserRequest request) {
+    public UserDto register(@Valid RegisterUserRequest request) {
 
         if(userRepository.existsByUsername(request.username())){
             throw new UserAlreadyExistsException(
@@ -32,9 +32,9 @@ public class UserService {
         }
         UserEntity user = new UserEntity();
         user.setUsername(request.username());
-        user.setPassword(passwordEncoder.encode(request.rawPassword()));
+        user.setPassword(passwordEncoder.encode(request.password()));
         user.setDisplayName(request.displayName());
 
-        userRepository.save(user);
+        return UserDto.fromEntity(userRepository.save(user));
     }
 }
