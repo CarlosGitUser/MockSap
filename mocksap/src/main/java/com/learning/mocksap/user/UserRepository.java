@@ -17,7 +17,7 @@ import java.util.UUID;
  */
 @Repository
 public interface UserRepository extends JpaRepository<UserEntity, UUID> {
-    boolean existsByUsername(String username);
+    boolean existsByUsernameIgnoreCase(String username);
     Optional<UserEntity> findByUsername(String username);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

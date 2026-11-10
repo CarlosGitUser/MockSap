@@ -2,9 +2,11 @@ package com.learning.mocksap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -36,6 +38,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -137,7 +140,7 @@ class MocksapApplicationTests {
 		mvc.perform(post(CONTEXT_PATH + "/auth/register").contextPath(CONTEXT_PATH)
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
-						{"username":"security_test", "password":"test-user-password", "displayName":"Prueba"}
+						{"username":"Security_Test", "password":"test-user-password", "displayName":"Prueba"}
 						"""))
 				.andExpect(status().isCreated())
 				.andExpect(jsonPath("$.username").value("security_test"))
@@ -149,17 +152,38 @@ class MocksapApplicationTests {
 		assertThat(password).startsWith("{bcrypt}").isNotEqualTo("test-user-password");
 		assertThat(passwordEncoder.matches("test-user-password", password)).isTrue();
 
-		mvc.perform(post(CONTEXT_PATH + "/auth/login").contextPath(CONTEXT_PATH)
+		String loginBody = mvc.perform(post(CONTEXT_PATH + "/auth/login").contextPath(CONTEXT_PATH)
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
-						{"username":"security_test", "password":"test-user-password"}
+						{"username":"Security_Test", "password":"test-user-password"}
 						"""))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.accessToken").isNotEmpty())
 				.andExpect(jsonPath("$.user.username").value("security_test"))
 				.andExpect(jsonPath("$.rawRefreshToken").doesNotExist())
 				.andExpect(cookie().httpOnly("refreshToken", true))
-				.andExpect(cookie().path("refreshToken", "/api/auth"));
+				.andExpect(cookie().path("refreshToken", "/api/auth"))
+				.andReturn().getResponse().getContentAsString();
+
+		String accessToken = com.jayway.jsonpath.JsonPath.read(loginBody, "$.accessToken");
+		mvc.perform(get(CONTEXT_PATH + "/users/me").contextPath(CONTEXT_PATH)
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").isNotEmpty())
+				.andExpect(jsonPath("$.username").value("security_test"));
+		mvc.perform(get(CONTEXT_PATH + "/users/me").contextPath(CONTEXT_PATH))
+				.andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void angularOriginCanSendCredentialedAuthRequests() throws Exception {
+		mvc.perform(options(CONTEXT_PATH + "/auth/login").contextPath(CONTEXT_PATH)
+				.header(HttpHeaders.ORIGIN, "http://localhost:4200")
+				.header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST")
+				.header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "content-type"))
+				.andExpect(status().isOk())
+				.andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "http://localhost:4200"))
+				.andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
 	}
 
 	@Test
@@ -247,7 +271,7 @@ class MocksapApplicationTests {
 	}
 
 	private Cookie loginForRefresh(String username) throws Exception {
-		if (!userRepository.existsByUsername(username)) {
+		if (!userRepository.existsByUsernameIgnoreCase(username)) {
 			UserEntity user = new UserEntity();
 			user.setUsername(username);
 			user.setPassword(passwordEncoder.encode("test-user-password"));

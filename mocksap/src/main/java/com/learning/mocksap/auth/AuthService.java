@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -37,6 +38,7 @@ public class AuthService {
     @Transactional
     public AuthResponse authenticate(@Valid LoginRequest login){
         UserEntity user = userRepository.findByUsername(login.username())
+                .or(() -> userRepository.findByUsername(login.username().toLowerCase(Locale.ROOT)))
                 .orElseThrow(() -> new BadCredentialsException("Usuario o contraseña incorrectos"));
 
         if(!passwordEncoder.matches(login.password(), user.getPassword())){
