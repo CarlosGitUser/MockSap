@@ -12,7 +12,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
-@Table(name = "refresh_token")
+@Table(name = "refresh_tokens")
 @NoArgsConstructor
 @Getter
 public class RefreshTokenEntity {
@@ -26,7 +26,7 @@ public class RefreshTokenEntity {
     @Setter
     private UserEntity user;
 
-    @Column(name = "token_hash", nullable = false)
+    @Column(name = "token_hash", nullable = false, unique = true)
     @Setter
     private String tokenHash;
 

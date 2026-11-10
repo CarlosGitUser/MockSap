@@ -45,7 +45,7 @@ public class AuthService {
         }
 
         UserEntity user = new UserEntity();
-        user.setUsername(request.username());
+        user.setUsername(request.username().toLowerCase());
         user.setDisplayName(request.displayName());
         user.setPassword(passwordEncoder.encode(request.rawPassword()));
 
