@@ -4,6 +4,9 @@ import com.learning.mocksap.auth.dto.request.LoginRequest;
 import com.learning.mocksap.auth.dto.response.AuthResponse;
 import com.learning.mocksap.auth.dto.response.LoginResponse;
 import com.learning.mocksap.auth.dto.response.RefreshResponse;
+import com.learning.mocksap.user.UserService;
+import com.learning.mocksap.user.dto.UserDto;
+import com.learning.mocksap.user.dto.request.RegisterUserRequest;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -15,19 +18,26 @@ import org.springframework.web.bind.annotation.*;
 import java.time.Duration;
 
 /**
- * Entrada HTTP para inicio de sesión, renovación y cierre de sesión.
- * Añadir métodos que reciban DTO request, deleguen al servicio y devuelvan DTO response.
+ * Entrada HTTP para registro, inicio de sesión, renovación y cierre de sesión.
  */
 @RestController
 @RequestMapping("/auth")
 public class AuthController {
 
 	private final AuthService service;
+	private final UserService userService;
 	private final boolean secureCookie;
 
-	public AuthController(AuthService service, @Value("${auth.cookie.secure}") boolean secureCookie) {
+	public AuthController(AuthService service, UserService userService,
+			@Value("${auth.cookie.secure}") boolean secureCookie) {
 		this.service = service;
+		this.userService = userService;
 		this.secureCookie = secureCookie;
+	}
+
+	@PostMapping("/register")
+	public ResponseEntity<UserDto> registerUser(@Valid @RequestBody RegisterUserRequest request) {
+		return ResponseEntity.status(HttpStatus.CREATED).body(userService.register(request));
 	}
 
 	@PostMapping("/login")
