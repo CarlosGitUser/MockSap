@@ -199,6 +199,25 @@ class MocksapApplicationTests {
 	}
 
 	@Test
+	void logoutClearsCookieAndRevokesItsFamily() throws Exception {
+		Cookie original = loginForRefresh("logout_user");
+		Cookie otherFamily = loginForRefresh("logout_user");
+		Cookie current = refreshWith(original).andExpect(status().isOk())
+				.andReturn().getResponse().getCookie("refreshToken");
+
+		mvc.perform(post(CONTEXT_PATH + "/auth/logout").contextPath(CONTEXT_PATH).cookie(original))
+				.andExpect(status().isNoContent())
+				.andExpect(cookie().maxAge("refreshToken", 0))
+				.andExpect(cookie().secure("refreshToken", true))
+				.andExpect(cookie().path("refreshToken", "/api/auth"));
+
+		refreshWith(current).andExpect(status().isUnauthorized());
+		refreshWith(otherFamily).andExpect(status().isOk());
+		mvc.perform(post(CONTEXT_PATH + "/auth/logout").contextPath(CONTEXT_PATH))
+				.andExpect(status().isNoContent());
+	}
+
+	@Test
 	void concurrentRefreshIssuesOneSuccessor() throws Exception {
 		Cookie original = loginForRefresh("refresh_concurrent");
 		CountDownLatch ready = new CountDownLatch(2);

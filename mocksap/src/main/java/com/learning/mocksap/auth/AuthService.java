@@ -58,36 +58,20 @@ public class AuthService {
 
     @Transactional
     public Optional<AuthResponse> refresh(String rawRefreshToken) {
-        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
-            return Optional.empty();
-        }
-
-        String hash = TokenHasher.hashToken(rawRefreshToken);
-        UUID userId = tokenRepository.findOwnerIdByTokenHash(hash).orElse(null);
-        if (userId == null) {
-            return Optional.empty();
-        }
-
-        // Lock the owner before loading the token so concurrent refreshes see the latest state.
-        UserEntity user = userRepository.findByIdForUpdate(userId).orElse(null);
-        if (user == null) {
-            return Optional.empty();
-        }
-
-        RefreshTokenEntity token = tokenRepository.findByTokenHash(hash).orElse(null);
+        RefreshTokenEntity token = findTokenForUpdate(rawRefreshToken).orElse(null);
         if (token == null) {
             return Optional.empty();
         }
 
         if (token.getRevokedAt() != null) {
-            tokenRepository.findAllByUserIdAndFamilyIdAndRevokedAtIsNull(
-                    userId, token.getFamilyId()).forEach(RefreshTokenEntity::setRevokedAt);
+            revokeFamily(token);
             return Optional.empty();
         }
         if (!token.getExpiresAt().isAfter(Instant.now())) {
             return Optional.empty();
         }
 
+        UserEntity user = token.getUser();
         token.setRevokedAt();
 
         String newRawRefreshToken = UUID.randomUUID().toString();
@@ -101,5 +85,27 @@ public class AuthService {
 
         String accessToken = jwtService.generateAccessToken(user.getId(), user.getUsername());
         return Optional.of(new AuthResponse(accessToken, newRawRefreshToken, UserDto.fromEntity(user)));
+    }
+
+    @Transactional
+    public void logout(String rawRefreshToken) {
+        findTokenForUpdate(rawRefreshToken).ifPresent(this::revokeFamily);
+    }
+
+    private Optional<RefreshTokenEntity> findTokenForUpdate(String rawRefreshToken) {
+        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
+            return Optional.empty();
+        }
+
+        String hash = TokenHasher.hashToken(rawRefreshToken);
+        // Both refresh and logout lock the owner before reading the current token state.
+        return tokenRepository.findOwnerIdByTokenHash(hash)
+                .flatMap(userRepository::findByIdForUpdate)
+                .flatMap(user -> tokenRepository.findByTokenHash(hash));
+    }
+
+    private void revokeFamily(RefreshTokenEntity token) {
+        tokenRepository.findAllByUserIdAndFamilyIdAndRevokedAtIsNull(
+                token.getUser().getId(), token.getFamilyId()).forEach(RefreshTokenEntity::setRevokedAt);
     }
 }
