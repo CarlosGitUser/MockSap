@@ -4,9 +4,9 @@ import com.learning.mocksap.user.dto.UserDto;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -35,4 +35,15 @@ public class UserController {
 				.map(ResponseEntity::ok)
 				.orElseGet(() -> ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());
 	}
+
+	@GetMapping("/users")
+	public ResponseEntity<List<UserDto>> search(
+			@RequestParam(required = false) String search,
+			@RequestParam(required = false, defaultValue = "10") int limit){
+
+		List<UserDto> users = service.searchByPrefix(search, limit);
+		return ResponseEntity.ok(users);
+	}
+
+	
 }

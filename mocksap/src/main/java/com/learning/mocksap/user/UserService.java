@@ -3,11 +3,13 @@ package com.learning.mocksap.user;
 import com.learning.mocksap.common.exceptions.UserAlreadyExistsException;
 import com.learning.mocksap.user.dto.UserDto;
 import com.learning.mocksap.user.dto.request.RegisterUserRequest;
+import com.learning.mocksap.user.dto.request.SearchUserRequest;
 import jakarta.validation.Valid;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -46,5 +48,13 @@ public class UserService {
     @Transactional(readOnly = true)
     public Optional<UserDto> findProfile(UUID userId) {
         return userRepository.findById(userId).map(UserDto::fromEntity);
+    }
+
+    public List<UserDto> searchByPrefix(String prefix, int limit){
+        if(prefix == null || prefix.isBlank()){
+            return List.of();
+        }
+        List<UserEntity> users = userRepository.findByUsernameStartingWithIgnoreCase(prefix.trim());
+        return users.stream().map(UserDto::fromEntity).toList();
     }
 }

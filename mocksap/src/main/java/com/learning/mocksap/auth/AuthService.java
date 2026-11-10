@@ -37,8 +37,7 @@ public class AuthService {
 
     @Transactional
     public AuthResponse authenticate(@Valid LoginRequest login){
-        UserEntity user = userRepository.findByUsername(login.username())
-                .or(() -> userRepository.findByUsername(login.username().toLowerCase(Locale.ROOT)))
+        UserEntity user = userRepository.findByUsername(login.username().toLowerCase(Locale.ROOT))
                 .orElseThrow(() -> new BadCredentialsException("Usuario o contraseña incorrectos"));
 
         if(!passwordEncoder.matches(login.password(), user.getPassword())){
