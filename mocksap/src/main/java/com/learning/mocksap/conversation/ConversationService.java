@@ -1,6 +1,7 @@
 package com.learning.mocksap.conversation;
 
 import com.learning.mocksap.common.exceptions.ResourceNotFoundException;
+import com.learning.mocksap.common.exceptions.SelfConversationException;
 import com.learning.mocksap.common.helper.ConversationUtilities;
 import com.learning.mocksap.conversation.dto.request.CreateDirectConversationRequest;
 import com.learning.mocksap.conversation.dto.response.ConversationDto;
@@ -44,7 +45,9 @@ public class ConversationService {
                 .orElseThrow(() -> new ResourceNotFoundException("404", "Usuario con id " + actorId.toString() + " no encontrado"));
         UserEntity userB = userRepository.findByUsername(request.username().toLowerCase(Locale.ROOT))
                 .orElseThrow(() -> new ResourceNotFoundException("404", "Usuario con username " + request.username() + " no encontrado"));
-
+        if(userA.getId().equals(userB.getId())){
+            throw new SelfConversationException("No se puede crear una conversacion con sigo mismo");
+        }
         String directKey = ConversationUtilities.orderUuids(userA.getId(), userB.getId());
         Optional<ConversationEntity> conversation = conversationRepository.findByDirectKey(directKey);
 
