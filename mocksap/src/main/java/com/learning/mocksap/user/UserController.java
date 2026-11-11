@@ -13,7 +13,7 @@ import java.util.UUID;
  * Entrada HTTP para consulta de usuarios y perfiles.
  * Añadir métodos que reciban DTO request, deleguen al servicio y devuelvan DTO response.
  */
-@RestController
+@RestController("/users")
 public class UserController {
 
 	private final UserService service;
@@ -22,7 +22,7 @@ public class UserController {
 		this.service = service;
 	}
 
-	@GetMapping("/users/me")
+	@GetMapping("/me")
 	public ResponseEntity<UserDto> currentUser(@AuthenticationPrincipal String subject) {
 		UUID userId;
 		try {
@@ -36,8 +36,8 @@ public class UserController {
 				.orElseGet(() -> ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());
 	}
 
-	@GetMapping("/users")
-	public ResponseEntity<List<UserDto>> search(
+	@GetMapping()
+	public ResponseEntity<List<UserDto>> searchByPrefix(
 			@RequestParam(required = false) String search,
 			@RequestParam(required = false, defaultValue = "10") int limit){
 
@@ -45,5 +45,16 @@ public class UserController {
 		return ResponseEntity.ok(users);
 	}
 
-	
+	@GetMapping("/{id}")
+	public ResponseEntity<UserDto> searchById(@PathVariable String id){
+		UUID uuid;
+		try {
+            uuid = UUID.fromString(id);
+        }catch (IllegalArgumentException e){
+			return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
+		}
+		return service.searchById(uuid)
+				.map(ResponseEntity::ok)
+				.orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).build());
+	}
 }

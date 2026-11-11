@@ -1,5 +1,6 @@
 package com.learning.mocksap.user;
 
+import com.learning.mocksap.common.exceptions.ResourceNotFoundException;
 import com.learning.mocksap.common.exceptions.UserAlreadyExistsException;
 import com.learning.mocksap.user.dto.UserDto;
 import com.learning.mocksap.user.dto.request.RegisterUserRequest;
@@ -56,5 +57,9 @@ public class UserService {
         }
         List<UserEntity> users = userRepository.findByUsernameStartingWithIgnoreCase(prefix.trim());
         return users.stream().map(UserDto::fromEntity).toList();
+    }
+
+    public Optional<UserDto> searchById(UUID id){
+        return userRepository.findById(id).map(UserDto::fromEntity);
     }
 }
