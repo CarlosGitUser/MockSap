@@ -1,7 +1,19 @@
 package com.learning.mocksap.conversation;
 
+import com.learning.mocksap.conversation.dto.request.CreateDirectConversationRequest;
+import com.learning.mocksap.conversation.dto.response.ConversationDto;
+import com.learning.mocksap.conversation.dto.response.DirectConversationResult;
+import com.learning.mocksap.conversation.dto.response.State;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.UUID;
 
 /**
  * Entrada HTTP para conversaciones directas, grupos y membresías.
@@ -15,5 +27,19 @@ public class ConversationController {
 
 	public ConversationController(ConversationService service) {
 		this.service = service;
+	}
+
+	@PostMapping("/direct")
+	public ResponseEntity<ConversationDto> createDirect(@AuthenticationPrincipal String subject, @Valid @RequestBody CreateDirectConversationRequest request){
+		UUID userId;
+		try {
+            userId = UUID.fromString(subject);
+        }catch (IllegalArgumentException e){
+			return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+		}
+		DirectConversationResult result = service.getOrCreateDirect(userId, request);
+		return result.state() == State.CREATED ?
+				ResponseEntity.status(HttpStatus.CREATED).body(result.conversation())
+				: ResponseEntity.ok(result.conversation());
 	}
 }

@@ -1,6 +1,25 @@
 package com.learning.mocksap.conversation;
 
+import com.learning.mocksap.common.exceptions.ResourceNotFoundException;
+import com.learning.mocksap.common.helper.ConversationUtilities;
+import com.learning.mocksap.conversation.dto.request.CreateDirectConversationRequest;
+import com.learning.mocksap.conversation.dto.response.ConversationDto;
+import com.learning.mocksap.conversation.dto.response.DirectConversationResult;
+import com.learning.mocksap.conversation.dto.response.State;
+import com.learning.mocksap.conversation.entity.ConversationEntity;
+import com.learning.mocksap.conversation.entity.ConversationMemberEntity;
+import com.learning.mocksap.conversation.repository.ConversationMemberRepository;
+import com.learning.mocksap.conversation.repository.ConversationRepository;
+import com.learning.mocksap.conversation.type.ConversationRole;
+import com.learning.mocksap.conversation.type.ConversationType;
+import com.learning.mocksap.user.UserEntity;
+import com.learning.mocksap.user.UserRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Casos de uso de conversaciones directas, grupos y membresías.
@@ -8,4 +27,54 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class ConversationService {
+    private final UserRepository userRepository;
+    private final ConversationRepository conversationRepository;
+    private final ConversationMemberRepository conversationMemberRepository;
+
+    public ConversationService(UserRepository userRepository, ConversationRepository conversationRepository, ConversationMemberRepository conversationMemberRepository) {
+        this.userRepository = userRepository;
+        this.conversationRepository = conversationRepository;
+        this.conversationMemberRepository = conversationMemberRepository;
+    }
+
+    @Transactional
+    public DirectConversationResult getOrCreateDirect(UUID actorId, CreateDirectConversationRequest request) {
+
+        UserEntity userA = userRepository.findById(actorId)
+                .orElseThrow(() -> new ResourceNotFoundException("404", "Usuario con id " + actorId.toString() + " no encontrado"));
+        UserEntity userB = userRepository.findByUsername(request.username().toLowerCase(Locale.ROOT))
+                .orElseThrow(() -> new ResourceNotFoundException("404", "Usuario con username " + request.username() + " no encontrado"));
+
+        String directKey = ConversationUtilities.orderUuids(userA.getId(), userB.getId());
+        Optional<ConversationEntity> conversation = conversationRepository.findByDirectKey(directKey);
+
+        if(conversation.isPresent()){
+            return new DirectConversationResult(ConversationDto.fromEntity(conversation.get()), State.OBTAINED);
+        }
+
+        ConversationEntity newConversation = new ConversationEntity();
+        newConversation.setCreatedBy(userA);
+        newConversation.setDirectKey(directKey);
+        newConversation.setType(ConversationType.DIRECT);
+
+        ConversationEntity theConversation = conversationRepository.save(newConversation);
+
+        ConversationMemberEntity memberA = new ConversationMemberEntity(
+                newConversation,
+                userA,
+                ConversationRole.MEMBER
+        );
+
+        ConversationMemberEntity memberB = new ConversationMemberEntity(
+                newConversation,
+                userB,
+                ConversationRole.MEMBER
+        );
+
+        conversationMemberRepository.save(memberA);
+        conversationMemberRepository.save(memberB);
+
+        return new DirectConversationResult(ConversationDto.fromEntity(theConversation), State.CREATED);
+    }
+
 }
