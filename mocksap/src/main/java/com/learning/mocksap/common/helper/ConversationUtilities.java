@@ -1,7 +1,10 @@
 package com.learning.mocksap.common.helper;
 
+import org.springframework.stereotype.Component;
+
 import java.util.UUID;
 
+@Component
 public class ConversationUtilities {
 
     public static String orderUuids(UUID firstId, UUID secondId){
@@ -19,4 +22,6 @@ public class ConversationUtilities {
             return secondId + "-" + firstId;
         }
     }
+
+
 }

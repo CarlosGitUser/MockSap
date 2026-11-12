@@ -1,5 +1,7 @@
 package com.learning.mocksap.message.dto.response;
 
+import com.learning.mocksap.message.MessageEntity;
+
 import java.time.Instant;
 import java.util.UUID;
 
@@ -11,4 +13,13 @@ public record MessageResponse(
 		String content,
 		Instant createdAt
 ) {
+	public static MessageResponse fromEntity(MessageEntity message){
+		return new MessageResponse(
+				message.getId(),
+				message.getConversation().getId(),
+				message.getSender() != null ? message.getSender().getId() : null,
+				message.getContent(),
+				message.getCreatedAt()
+		);
+	}
 }

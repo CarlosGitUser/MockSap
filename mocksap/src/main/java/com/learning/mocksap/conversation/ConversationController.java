@@ -4,6 +4,8 @@ import com.learning.mocksap.conversation.dto.request.CreateDirectConversationReq
 import com.learning.mocksap.conversation.dto.response.ConversationDto;
 import com.learning.mocksap.conversation.dto.response.DirectConversationResult;
 import com.learning.mocksap.conversation.dto.response.State;
+import com.learning.mocksap.message.dto.request.SendMessageRequest;
+import com.learning.mocksap.message.dto.response.MessageResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -51,5 +53,20 @@ public class ConversationController {
 		return result.state() == State.CREATED ?
 				ResponseEntity.status(HttpStatus.CREATED).body(result.conversation())
 				: ResponseEntity.ok(result.conversation());
+	}
+
+	@PostMapping("/{id}/messages")
+	public ResponseEntity<MessageResponse> sendMessage(@PathVariable String id, @Valid @RequestBody SendMessageRequest message, @AuthenticationPrincipal String subject){
+		UUID conversationId;
+		UUID actorId;
+		try{
+			conversationId = UUID.fromString(id);
+			actorId = UUID.fromString(subject);
+		}catch (IllegalArgumentException e){
+			return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
+		}
+
+		MessageResponse response = service.sendMessage(conversationId, actorId, message);
+		return ResponseEntity.status(HttpStatus.CREATED).body(response);
 	}
 }
