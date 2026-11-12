@@ -1,5 +1,6 @@
 package com.learning.mocksap.conversation.entity;
 
+import com.learning.mocksap.conversation.type.ConversationRole;
 import com.learning.mocksap.conversation.type.ConversationType;
 import com.learning.mocksap.user.UserEntity;
 import jakarta.persistence.*;
@@ -9,6 +10,9 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
 
 @Entity
@@ -38,6 +42,10 @@ public class ConversationEntity {
     @JoinColumn(name = "created_by")
     private UserEntity createdBy;
 
+    @OneToMany(mappedBy = "conversation", orphanRemoval = true, cascade = CascadeType.PERSIST)
+    @Setter(AccessLevel.NONE)
+    List<ConversationMemberEntity> members = new ArrayList<>();
+
     @Column(name = "created_at", updatable = false)
     @Setter(AccessLevel.NONE)
     private Instant createdAt;
@@ -45,5 +53,19 @@ public class ConversationEntity {
     @PrePersist
     public void onCreate(){
         createdAt = Instant.now();
+    }
+
+    public List<ConversationMemberEntity> getMembers(){
+        return Collections.unmodifiableList(members);
+    }
+
+    public void addMember(UserEntity user, ConversationRole role){
+        members.add(new ConversationMemberEntity(this, user, role));
+    }
+
+    public void removeMember(ConversationMemberEntity membership){
+        if(members.remove(membership)){
+            membership.unlinkConversation();
+        }
     }
 }

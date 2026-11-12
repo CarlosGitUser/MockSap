@@ -8,11 +8,9 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -29,6 +27,18 @@ public class ConversationController {
 		this.service = service;
 	}
 
+
+	@GetMapping
+	public ResponseEntity<List<ConversationDto>> getConversations(@AuthenticationPrincipal String subject){
+		UUID userId;
+		try{
+			userId = UUID.fromString(subject);
+		}catch (IllegalArgumentException e){
+			return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+		}
+		List<ConversationDto> conversations = service.getConversations(userId);
+		return ResponseEntity.ok(conversations);
+	}
 	@PostMapping("/direct")
 	public ResponseEntity<ConversationDto> createDirect(@AuthenticationPrincipal String subject, @Valid @RequestBody CreateDirectConversationRequest request){
 		UUID userId;

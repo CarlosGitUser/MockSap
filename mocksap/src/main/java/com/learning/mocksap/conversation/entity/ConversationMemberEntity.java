@@ -26,7 +26,7 @@ public class ConversationMemberEntity {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @ManyToOne
+    @ManyToOne(optional = false)
     @JoinColumn(name = "conversation_id", nullable = false)
     private ConversationEntity conversation;
 
@@ -50,5 +50,9 @@ public class ConversationMemberEntity {
         this.member = Objects.requireNonNull(member);
         this.role = Objects.requireNonNull(role);
         this.joinedAt = Instant.now();
+    }
+
+    void unlinkConversation(){
+        this.conversation = null;
     }
 }

@@ -18,6 +18,7 @@ import com.learning.mocksap.user.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -80,4 +81,11 @@ public class ConversationService {
         return new DirectConversationResult(ConversationDto.fromEntity(theConversation), State.CREATED);
     }
 
+    @Transactional(readOnly = true)
+    public List<ConversationDto> getConversations(UUID userId) {
+        UserEntity user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("404", "Usuario no encontrado"));
+        List<ConversationEntity> conversations = conversationRepository.findAllByMemberId(user.getId());
+        return conversations.stream().map(ConversationDto::fromEntity).toList();
+    }
 }
