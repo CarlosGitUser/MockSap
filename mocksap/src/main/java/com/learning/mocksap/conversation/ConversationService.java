@@ -60,23 +60,10 @@ public class ConversationService {
         newConversation.setCreatedBy(userA);
         newConversation.setDirectKey(directKey);
         newConversation.setType(ConversationType.DIRECT);
-
+        
+        newConversation.addMember(userA, ConversationRole.MEMBER);
+        newConversation.addMember(userB, ConversationRole.MEMBER);
         ConversationEntity theConversation = conversationRepository.save(newConversation);
-
-        ConversationMemberEntity memberA = new ConversationMemberEntity(
-                newConversation,
-                userA,
-                ConversationRole.MEMBER
-        );
-
-        ConversationMemberEntity memberB = new ConversationMemberEntity(
-                newConversation,
-                userB,
-                ConversationRole.MEMBER
-        );
-
-        conversationMemberRepository.save(memberA);
-        conversationMemberRepository.save(memberB);
 
         return new DirectConversationResult(ConversationDto.fromEntity(theConversation), State.CREATED);
     }
