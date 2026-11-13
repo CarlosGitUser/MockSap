@@ -4,7 +4,7 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import type { User } from '../../core/auth/auth';
 import { ChatApi } from '../../core/chat/chat-api';
-import type { Conversation } from '../../core/chat/chat-api';
+import type { Conversation, Message } from '../../core/chat/chat-api';
 
 @Component({
   imports: [FormsModule, RouterLink],
@@ -87,6 +87,31 @@ import type { Conversation } from '../../core/chat/chat-api';
         @if (selected(); as conversation) {
           <h2 class="mt-0 wrap-break-word text-xl font-semibold">{{ conversationLabel(conversation) }}</h2>
           <p class="text-sm text-emerald-950/75">El historial de mensajes aún no está disponible.</p>
+          @if (messages()[conversation.id]; as confirmedMessages) {
+            <ul aria-label="Mensajes enviados" class="grid list-none gap-2 p-0">
+              @for (message of confirmedMessages; track message.id) {
+                <li class="justify-self-end max-w-full rounded-xl bg-emerald-100 px-4 py-2">
+                  <p class="m-0 whitespace-pre-wrap wrap-break-word">{{ message.content }}</p>
+                </li>
+              }
+            </ul>
+          }
+          <form class="mt-5 grid gap-2" (ngSubmit)="sendMessage(conversation.id)">
+            <label for="message-draft" class="text-sm font-medium">Mensaje</label>
+            <textarea id="message-draft" name="message" rows="3"
+              class="resize-y rounded-lg border border-solid border-emerald-900/30 px-3 py-2 font-[inherit]
+                focus-visible:outline-2 focus-visible:outline-emerald-700"
+              [ngModel]="drafts()[conversation.id] ?? ''"
+              (ngModelChange)="updateDraft(conversation.id, $event)"
+              [readOnly]="sendingId() === conversation.id"></textarea>
+            @if (sendErrors()[conversation.id]) {
+              <p role="alert" class="m-0 text-sm">No se pudo enviar el mensaje. Vuelve a intentarlo.</p>
+            }
+            <button type="submit" class="justify-self-end rounded-lg px-4 py-2 font-semibold"
+              [disabled]="!!sendingId() || !drafts()[conversation.id]?.trim()">
+              {{ sendingId() ? 'Enviando…' : 'Enviar' }}
+            </button>
+          </form>
         } @else {
           <p class="m-0 text-emerald-950/75">Selecciona una conversación para abrirla.</p>
         }
@@ -109,6 +134,10 @@ export class ChatPage {
   protected readonly searching = signal(false);
   protected readonly opening = signal<string | null>(null);
   protected readonly searchError = signal('');
+  protected readonly drafts = signal<Partial<Record<string, string>>>({});
+  protected readonly messages = signal<Partial<Record<string, Message[]>>>({});
+  protected readonly sendErrors = signal<Partial<Record<string, boolean>>>({});
+  protected readonly sendingId = signal<string | null>(null);
 
   constructor() {
     void this.loadConversations();
@@ -172,5 +201,29 @@ export class ChatPage {
 
   protected conversationLabel(conversation: Conversation) {
     return conversation.name || this.recipients()[conversation.id] || `Chat ${conversation.id}`;
+  }
+
+  protected updateDraft(conversationId: string, draft: string) {
+    this.drafts.update((current) => ({ ...current, [conversationId]: draft }));
+  }
+
+  protected async sendMessage(conversationId: string) {
+    const draft = this.drafts()[conversationId];
+    if (this.sendingId() || !draft?.trim()) return;
+
+    this.sendingId.set(conversationId);
+    this.sendErrors.update((current) => ({ ...current, [conversationId]: false }));
+    try {
+      const message = await firstValueFrom(this.api.sendMessage(conversationId, draft));
+      this.messages.update((current) => ({
+        ...current,
+        [conversationId]: [...(current[conversationId] ?? []), message],
+      }));
+      this.updateDraft(conversationId, '');
+    } catch {
+      this.sendErrors.update((current) => ({ ...current, [conversationId]: true }));
+    } finally {
+      this.sendingId.set(null);
+    }
   }
 }

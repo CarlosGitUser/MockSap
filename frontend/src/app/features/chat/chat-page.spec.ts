@@ -154,4 +154,110 @@ describe('Chat routes', () => {
     page = await render(harness);
     expect(page.textContent).toContain('No se encontraron usuarios');
   });
+
+  async function openComposer() {
+    await restoreSession();
+    const harness = await RouterTestingHarness.create('/chat');
+    requests.expectOne('/api/conversations').flush([
+      conversation,
+      { ...conversation, id: 'direct-2', name: 'Otro chat' },
+    ]);
+    const page = await render(harness);
+    const chats = page.querySelectorAll<HTMLButtonElement>('ul[aria-labelledby="conversations-title"] button');
+    chats[0].click();
+    await render(harness);
+    return { harness, page, chats };
+  }
+
+  function draftField(page: HTMLElement) {
+    return page.querySelector<HTMLTextAreaElement>('#message-draft')!;
+  }
+
+  function enterDraft(page: HTMLElement, value: string) {
+    const field = draftField(page);
+    field.value = value;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function submitMessage(page: HTMLElement) {
+    draftField(page).form!.dispatchEvent(new Event('submit', { cancelable: true }));
+  }
+
+  const messagesUrl = '/api/conversations/direct-1/messages';
+
+  it('blocks blank and repeated submissions and only shows the confirmed message', async () => {
+    const { harness, page } = await openComposer();
+    const sendButton = draftField(page).form!.querySelector('button')!;
+    expect(sendButton.disabled).toBe(true);
+    enterDraft(page, '  \n ');
+    submitMessage(page);
+    requests.expectNone(messagesUrl);
+
+    enterDraft(page, 'Hola');
+    submitMessage(page);
+    submitMessage(page);
+    await render(harness);
+    expect(sendButton.disabled).toBe(true);
+    expect(page.querySelector('[aria-label="Mensajes enviados"]')).toBeNull();
+    const send = requests.expectOne({ method: 'POST', url: messagesUrl });
+    expect(send.request.body).toEqual({ content: 'Hola' });
+    send.flush({
+      id: 'message-1', conversationId: conversation.id, senderId: user.id,
+      content: 'Hola', createdAt: conversation.createdAt,
+    }, { status: 201, statusText: 'Created' });
+    await render(harness);
+    expect(page.querySelector('[aria-label="Mensajes enviados"]')?.textContent).toBe('Hola');
+    expect(draftField(page).value).toBe('');
+  });
+
+  it('keeps a failed draft in its original chat and lets the user retry', async () => {
+    const { harness, page, chats } = await openComposer();
+    enterDraft(page, 'Reintentar');
+    submitMessage(page);
+    const send = requests.expectOne(messagesUrl);
+    chats[1].click();
+    await render(harness);
+    send.flush(null, { status: 500, statusText: 'Server error' });
+    await render(harness);
+    expect(page.querySelector('[role="alert"]')).toBeNull();
+
+    chats[0].click();
+    await render(harness);
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain('No se pudo enviar');
+    expect(draftField(page).value).toBe('Reintentar');
+    submitMessage(page);
+    const retry = requests.expectOne({ method: 'POST', url: messagesUrl });
+    expect(retry.request.body).toEqual({ content: 'Reintentar' });
+    retry.flush({
+      id: 'message-retry', conversationId: conversation.id, senderId: user.id,
+      content: 'Reintentar', createdAt: conversation.createdAt,
+    }, { status: 201, statusText: 'Created' });
+    await render(harness);
+    expect(page.querySelector('[role="alert"]')).toBeNull();
+    expect(draftField(page).value).toBe('');
+  });
+
+  it('routes a late confirmation to the original chat without clearing the other draft', async () => {
+    const { harness, page, chats } = await openComposer();
+    enterDraft(page, 'Para el primer chat');
+    submitMessage(page);
+    const send = requests.expectOne(messagesUrl);
+    chats[1].click();
+    await render(harness);
+    enterDraft(page, 'Borrador del segundo chat');
+    submitMessage(page);
+    requests.expectNone('/api/conversations/direct-2/messages');
+    send.flush({
+      id: 'message-late', conversationId: conversation.id, senderId: user.id,
+      content: 'Para el primer chat', createdAt: conversation.createdAt,
+    }, { status: 201, statusText: 'Created' });
+    await render(harness);
+    expect(page.querySelector('[aria-label="Mensajes enviados"]')).toBeNull();
+    expect(draftField(page).value).toBe('Borrador del segundo chat');
+
+    chats[0].click();
+    await render(harness);
+    expect(page.querySelector('[aria-label="Mensajes enviados"]')?.textContent).toBe('Para el primer chat');
+    expect(draftField(page).value).toBe('');
+  });
 });
