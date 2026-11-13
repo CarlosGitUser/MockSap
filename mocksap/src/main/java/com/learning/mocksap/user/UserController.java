@@ -13,7 +13,8 @@ import java.util.UUID;
  * Entrada HTTP para consulta de usuarios y perfiles.
  * Añadir métodos que reciban DTO request, deleguen al servicio y devuelvan DTO response.
  */
-@RestController("/users")
+@RestController
+@RequestMapping("/users")
 public class UserController {
 
 	private final UserService service;
