@@ -1,6 +1,6 @@
 # feat: frontend-chat
 brainstorm: none
-status: in-progress
+status: done
 
 ## Goal
 Probar desde Angular el registro, el inicio y cierre de sesión, la búsqueda de un usuario y el envío de mensajes de texto a una conversación directa contra Spring Boot. Usar Tailwind CSS y aprovechar el modelo de conversaciones para incorporar grupos en una fase posterior.
@@ -30,7 +30,7 @@ Probar desde Angular el registro, el inicio y cierre de sesión, la búsqueda de
 - [x] 5. Habilitar el chat protegido en /chat como destino de la raíz y del login. Mostrar listado, búsqueda por usuario y selección de conversación, con estados de carga, vacío y error. Enlazar la página de cuenta desde el chat para acceder al perfil y al cierre de sesión. Probar acceso sin sesión, navegación con sesión restaurada y reutilización del chat por ID — done when: `npm.cmd --prefix frontend test -- --watch=false`
 - [x] 6. Añadir el compositor de texto. Desactivar envíos vacíos o simultáneos, mostrar la respuesta confirmada en la conversación correspondiente y conservar el borrador ante error. Probar éxito, fallo y cambio de conversación con un envío pendiente — done when: `npm.cmd --prefix frontend test -- --watch=false`
 - [x] 7. Documentar el recorrido local con dos cuentas desde el navegador. Incluir comandos de arranque, entrada al chat, envío confirmado, recarga para verificar la sesión y cierre de sesión con redirección — done when: `rg -q -F 'npm.cmd run check:api' frontend/README.md`
-- [ ] 8. Full verification — done when: `npm.cmd --prefix frontend test -- --watch=false && npm.cmd --prefix frontend run build && npm.cmd --prefix frontend run check:api`
+- [x] 8. Full verification — done when: `npm.cmd --prefix frontend test -- --watch=false && npm.cmd --prefix frontend run build && npm.cmd --prefix frontend run check:api`
 
 ## Notes
 - El primer paso detectó un HTTP 400 en la búsqueda. El controlador usaba el nombre del bean como si fuera el prefijo de sus rutas. La prueba verifica tanto el perfil autenticado como la búsqueda bajo /api/users.
