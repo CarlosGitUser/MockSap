@@ -1,0 +1,119 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
+import { SignInPage } from './auth-pages';
+
+describe('SignInPage', () => {
+  let fixture: ComponentFixture<SignInPage>;
+  let page: HTMLElement;
+  let requests: HttpTestingController;
+
+  beforeEach(async () => {
+    TestBed.configureTestingModule({
+      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+    });
+    fixture = TestBed.createComponent(SignInPage);
+    page = fixture.nativeElement;
+    requests = TestBed.inject(HttpTestingController);
+    fixture.detectChanges();
+    await fixture.whenStable();
+  });
+
+  afterEach(() => requests.verify());
+
+  function enter(name: string, value: string) {
+    const input = page.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function submit() {
+    page.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    fixture.detectChanges();
+  }
+
+  async function selectRegistration() {
+    page.querySelector<HTMLButtonElement>('button[type="button"]')!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+  }
+
+  it('reports missing login fields and skips the request', () => {
+    submit();
+    expect(page.querySelector('#username-error')?.textContent).toContain('Escribe tu usuario');
+    expect(page.querySelector('#password-error')?.textContent).toContain('Escribe tu contraseña');
+    requests.expectNone('/api/auth/login');
+  });
+
+  it('validates registration lengths and rejects a blank display name', async () => {
+    await selectRegistration();
+    enter('username', 'ab');
+    enter('password', 'abc');
+    enter('displayName', '   ');
+    submit();
+    expect(page.querySelector('#username-error')?.textContent).toContain('entre 3 y 64');
+    expect(page.querySelector('#password-error')?.textContent).toContain('al menos 4');
+    expect(page.querySelector('#display-name-error')?.textContent).toContain('Escribe un nombre');
+    requests.expectNone('/api/auth/register');
+
+    enter('username', 'a'.repeat(65));
+    enter('password', 'clave');
+    enter('displayName', 'Ana');
+    submit();
+    expect(page.querySelector('#username-error')?.textContent).toContain('entre 3 y 64');
+    requests.expectNone('/api/auth/register');
+  });
+
+  it('shows incorrect credentials and blocks duplicate submissions while busy', async () => {
+    enter('username', 'ab');
+    enter('password', 'abc');
+    submit();
+    expect(page.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+    expect(page.querySelector('form')?.getAttribute('aria-busy')).toBe('true');
+    submit();
+    requests.expectOne('/api/auth/login').flush(null, { status: 401, statusText: 'Unauthorized' });
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain('Usuario o contraseña incorrectos');
+    expect(page.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false);
+  });
+
+  it('reports a duplicate username and keeps the registration form open', async () => {
+    await selectRegistration();
+    enter('username', 'ana');
+    enter('password', 'clave');
+    enter('displayName', 'Ana');
+    submit();
+    requests.expectOne('/api/auth/register').flush(null, { status: 409, statusText: 'Conflict' });
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain('Ese nombre de usuario ya existe');
+    expect(page.querySelector('input[name="displayName"]')).not.toBeNull();
+    requests.expectNone('/api/auth/login');
+  });
+
+  it('logs in after successful registration and opens the account page', async () => {
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    await selectRegistration();
+    enter('username', 'ana');
+    enter('password', 'clave');
+    enter('displayName', 'Ana');
+    submit();
+
+    const registration = requests.expectOne('/api/auth/register');
+    expect(registration.request.body).toEqual({ username: 'ana', password: 'clave', displayName: 'Ana' });
+    requests.expectNone('/api/auth/login');
+    const user = { id: '123', username: 'ana', displayName: 'Ana' };
+    registration.flush(user, { status: 201, statusText: 'Created' });
+    await Promise.resolve();
+
+    const login = requests.expectOne('/api/auth/login');
+    expect(login.request.body).toEqual({ username: 'ana', password: 'clave' });
+    login.flush({ accessToken: 'token', user });
+    await fixture.whenStable();
+    expect(navigate).toHaveBeenCalledWith('/account');
+  });
+});
