@@ -4,6 +4,13 @@ import { RouterOutlet } from '@angular/router';
 @Component({
   selector: 'app-root',
   imports: [RouterOutlet],
-  template: '<main><p class="brand">MockSap</p><router-outlet /></main>',
+  template: `
+    <div class="flow-root min-h-screen">
+      <main>
+        <p class="brand">MockSap</p>
+        <router-outlet />
+      </main>
+    </div>
+  `,
 })
 export class App {}

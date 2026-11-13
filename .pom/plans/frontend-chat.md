@@ -24,7 +24,7 @@ Probar desde Angular el registro, el inicio y cierre de sesión, la búsqueda de
 
 ## Steps
 - [x] 1. Verificar el contrato real vía proxy. Crear el comando `check:api` que, con ambos servidores locales en marcha, compruebe salud, registre dos usuarios de prueba con nombres únicos, inicie sesión, busque al destinatario, abra el chat directo dos veces y compare su ID, verifique el listado y compruebe que enviar texto devuelve 201 con el contenido esperado — done when: `npm.cmd --prefix frontend run check:api`
-- [ ] 2. Integrar Tailwind CSS 4 con PostCSS en el Angular existente. Añadir una utilidad al layout actual y confirmar que el CSS compilado la incluye — done when: `npm.cmd --prefix frontend run build && rg -q -F '.min-h-screen' frontend/dist -g '*.css'`
+- [x] 2. Integrar Tailwind CSS 4 con PostCSS en el Angular existente. Añadir una utilidad al layout actual y confirmar que el CSS compilado la incluye — done when: `npm.cmd --prefix frontend run build && rg -q -F '.min-h-screen' frontend/dist -g '*.css'`
 - [ ] 3. Estilizar el formulario existente de login y registro con Tailwind. Mantener el registro seguido de login, validar campos según los DTO y comprobar errores de credenciales y nombre duplicado, estado ocupado y restauración de sesión — done when: `npm.cmd --prefix frontend test -- --watch=false`
 - [ ] 4. Implementar el cliente HTTP tipado para buscar por prefijo, listar conversaciones, abrir un directo y enviar texto. Probar el parámetro search, las respuestas 200 y 201 del directo, y los cuerpos username y content — done when: `npm.cmd --prefix frontend test -- --watch=false`
 - [ ] 5. Habilitar el chat protegido en /chat como destino de la raíz y del login. Mostrar listado, búsqueda por usuario y selección de conversación, con estados de carga, vacío y error. Enlazar la página de cuenta desde el chat para acceder al perfil y al cierre de sesión. Probar acceso sin sesión, navegación con sesión restaurada y reutilización del chat por ID — done when: `npm.cmd --prefix frontend test -- --watch=false`
@@ -40,6 +40,7 @@ Probar desde Angular el registro, el inicio y cierre de sesión, la búsqueda de
 - El backend actual permite confirmar el envío. El panel muestra los mensajes confirmados durante la visita y explica que la consulta de historial está pendiente. Tras recargar, el listado vuelve a cargarse desde el servidor. La recepción por la otra cuenta, el historial y el tiempo real quedan para otra fase.
 - Modelar DIRECT y GROUP según ConversationDto y seleccionar por ID. La fase de grupos incorporará su creación y membresías cuando el backend exponga esas operaciones.
 - Configuración de Tailwind: [guía oficial para Angular](https://tailwindcss.com/docs/installation/framework-guides/angular).
+- El paso 2 carga el tema y las utilidades de Tailwind sin Preflight para conservar los estilos actuales durante la migración.
 
 ## Review
 reviewed: 2026-11-13
