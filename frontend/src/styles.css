@@ -4,7 +4,6 @@
 
 @layer base {
   body { margin: 0; background: #f2f5f4; color: #163029; font: 16px system-ui, sans-serif; }
-  main { max-width: 26rem; margin: 4rem auto; padding: 0 1rem; }
   .brand { color: #29604e; font-weight: 700; }
   section { padding: 1.5rem; border-radius: 1rem; background: white; }
   form, label { display: grid; gap: .5rem; }

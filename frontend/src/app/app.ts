@@ -6,7 +6,7 @@ import { RouterOutlet } from '@angular/router';
   imports: [RouterOutlet],
   template: `
     <div class="flow-root min-h-screen">
-      <main>
+      <main class="mx-auto my-8 max-w-6xl px-4 sm:my-12 sm:px-6">
         <p class="brand">MockSap</p>
         <router-outlet />
       </main>

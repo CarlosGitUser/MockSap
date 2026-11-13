@@ -1,14 +1,14 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule, NgForm } from '@angular/forms';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthService, User } from '../../core/auth/auth';
 
 @Component({
   imports: [FormsModule],
   template: `
-    <section class="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-emerald-950/10 sm:p-8"
+    <section class="mx-auto max-w-md rounded-2xl bg-white p-6 shadow-sm ring-1 ring-emerald-950/10 sm:p-8"
       aria-labelledby="auth-title">
       <h1 id="auth-title" class="mt-0 mb-6 text-2xl font-semibold tracking-tight">
         {{ registering() ? 'Crear cuenta' : 'Iniciar sesión' }}
@@ -106,7 +106,7 @@ export class SignInPage {
       }
       await firstValueFrom(this.auth.login(this.username, this.password));
       this.password = '';
-      await this.router.navigateByUrl('/account');
+      await this.router.navigateByUrl('/chat');
     } catch (error) {
       if (creatingAccount && error instanceof HttpErrorResponse && error.status === 409) {
         this.error.set('Ese nombre de usuario ya existe.');
@@ -122,8 +122,10 @@ export class SignInPage {
 }
 
 @Component({
+  imports: [RouterLink],
   template: `
-    <section>
+    <section class="mx-auto max-w-md">
+      <a routerLink="/chat" class="text-sm font-semibold text-emerald-800">Volver a chats</a>
       <h1>Mi cuenta</h1>
       @if (user(); as profile) {
         <p>{{ profile.displayName }} · @{{ profile.username }}</p>

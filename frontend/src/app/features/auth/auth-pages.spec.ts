@@ -95,7 +95,7 @@ describe('SignInPage', () => {
     requests.expectNone('/api/auth/login');
   });
 
-  it('logs in after successful registration and opens the account page', async () => {
+  it('logs in after successful registration and opens the chat page', async () => {
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
     await selectRegistration();
     enter('username', 'ana');
@@ -114,6 +114,6 @@ describe('SignInPage', () => {
     expect(login.request.body).toEqual({ username: 'ana', password: 'clave' });
     login.flush({ accessToken: 'token', user });
     await fixture.whenStable();
-    expect(navigate).toHaveBeenCalledWith('/account');
+    expect(navigate).toHaveBeenCalledWith('/chat');
   });
 });
