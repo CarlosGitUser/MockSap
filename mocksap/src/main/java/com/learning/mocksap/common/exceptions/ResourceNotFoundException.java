@@ -1,13 +1,16 @@
 package com.learning.mocksap.common.exceptions;
 
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.ResponseStatus;
 
-@ResponseStatus(HttpStatus.NOT_FOUND)
-public class ResourceNotFoundException extends RuntimeException {
+public class ResourceNotFoundException extends ApiException {
     private final String code;
+
+    public ResourceNotFoundException(String message) {
+        this("404", message);
+    }
+
     public ResourceNotFoundException(String code, String message) {
-        super(message);
+        super(HttpStatus.NOT_FOUND, message);
         this.code = code;
     }
 

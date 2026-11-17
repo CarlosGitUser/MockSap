@@ -16,9 +16,11 @@ import java.util.List;
 public class JwtAuthFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
+    private final SecurityErrorHandler errorHandler;
 
-    public JwtAuthFilter(JwtService jwtService) {
+    public JwtAuthFilter(JwtService jwtService, SecurityErrorHandler errorHandler) {
         this.jwtService = jwtService;
+        this.errorHandler = errorHandler;
     }
 
     @Override
@@ -33,8 +35,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 SecurityContextHolder.getContext().setAuthentication(auth);
             } catch (JwtException | IllegalArgumentException invalidToken) {
                 SecurityContextHolder.clearContext();
-                res.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                res.setHeader("WWW-Authenticate", "Bearer error=\"invalid_token\"");
+                errorHandler.handleInvalidToken(res);
                 return;
             }
         }
