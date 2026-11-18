@@ -13,6 +13,7 @@ import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.web.FilterChainProxy;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -21,6 +22,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.MalformedJwtException;
+
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -33,6 +36,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         properties = "auth.cors.allowed-origins=http://localhost:4200")
 @Import({SecurityConfig.class, SecurityErrorHandler.class, SecurityErrorHandlerTests.ProtectedController.class})
 class SecurityErrorHandlerTests {
+    private static final UUID USER_ID = UUID.fromString("12345678-abcd-4000-8000-123456789abc");
+
     @Autowired private MockMvc mvc;
     @Autowired private FilterChainProxy springSecurityFilterChain;
     @Autowired private SecurityErrorHandler errorHandler;
@@ -40,7 +45,7 @@ class SecurityErrorHandlerTests {
 
     @BeforeEach
     void setUp() {
-        when(jwtService.parse("valid")).thenReturn(Jwts.claims().subject("test-user").build());
+        when(jwtService.parse("valid")).thenReturn(Jwts.claims().subject(USER_ID.toString()).build());
         when(jwtService.parse("invalid")).thenThrow(new MalformedJwtException("internal-secret"));
         when(jwtService.parse("")).thenThrow(new IllegalArgumentException("internal-secret"));
     }
@@ -73,10 +78,22 @@ class SecurityErrorHandlerTests {
                 .andExpect(jsonPath("$.message").value("El token de acceso es inválido o ha expirado."));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"test-user", "1-1-1-1-1"})
+    void tokenWithInvalidSubjectHasAJson401(String subject) throws Exception {
+        when(jwtService.parse("invalid-subject")).thenReturn(Jwts.claims().subject(subject).build());
+
+        mvc.perform(get("/test/security-errors").header("Authorization", "Bearer invalid-subject"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", "Bearer error=\"invalid_token\""))
+                .andExpect(jsonPath("$.status").value(401));
+    }
+
     @Test
-    void validTokenStillReachesController() throws Exception {
+    void validTokenInjectsUuidPrincipal() throws Exception {
         mvc.perform(get("/test/security-errors").header("Authorization", "Bearer valid"))
-                .andExpect(status().isOk()).andExpect(content().string("ok"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").value(USER_ID.toString()));
     }
 
     @Test
@@ -111,6 +128,6 @@ class SecurityErrorHandlerTests {
     @RestController
     static class ProtectedController {
         @GetMapping("/test/security-errors")
-        String ok() { return "ok"; }
+        UUID currentUser(@AuthenticationPrincipal UUID userId) { return userId; }
     }
 }

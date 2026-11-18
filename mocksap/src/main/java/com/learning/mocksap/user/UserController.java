@@ -24,14 +24,7 @@ public class UserController {
 	}
 
 	@GetMapping("/me")
-	public ResponseEntity<UserDto> currentUser(@AuthenticationPrincipal String subject) {
-		UUID userId;
-		try {
-			userId = UUID.fromString(subject);
-		} catch (IllegalArgumentException e) {
-			return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-		}
-
+	public ResponseEntity<UserDto> currentUser(@AuthenticationPrincipal UUID userId) {
 		return service.findProfile(userId)
 				.map(ResponseEntity::ok)
 				.orElseGet(() -> ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());

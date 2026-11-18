@@ -31,24 +31,12 @@ public class ConversationController {
 
 
 	@GetMapping
-	public ResponseEntity<List<ConversationDto>> getConversations(@AuthenticationPrincipal String subject){
-		UUID userId;
-		try{
-			userId = UUID.fromString(subject);
-		}catch (IllegalArgumentException e){
-			return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-		}
+	public ResponseEntity<List<ConversationDto>> getConversations(@AuthenticationPrincipal UUID userId){
 		List<ConversationDto> conversations = service.getConversations(userId);
 		return ResponseEntity.ok(conversations);
 	}
 	@PostMapping("/direct")
-	public ResponseEntity<ConversationDto> createDirect(@AuthenticationPrincipal String subject, @Valid @RequestBody CreateDirectConversationRequest request){
-		UUID userId;
-		try {
-            userId = UUID.fromString(subject);
-        }catch (IllegalArgumentException e){
-			return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-		}
+	public ResponseEntity<ConversationDto> createDirect(@AuthenticationPrincipal UUID userId, @Valid @RequestBody CreateDirectConversationRequest request){
 		DirectConversationResult result = service.getOrCreateDirect(userId, request);
 		return result.state() == State.CREATED ?
 				ResponseEntity.status(HttpStatus.CREATED).body(result.conversation())
@@ -56,12 +44,10 @@ public class ConversationController {
 	}
 
 	@PostMapping("/{id}/messages")
-	public ResponseEntity<MessageResponse> sendMessage(@PathVariable String id, @Valid @RequestBody SendMessageRequest message, @AuthenticationPrincipal String subject){
+	public ResponseEntity<MessageResponse> sendMessage(@PathVariable String id, @Valid @RequestBody SendMessageRequest message, @AuthenticationPrincipal UUID actorId){
 		UUID conversationId;
-		UUID actorId;
 		try{
 			conversationId = UUID.fromString(id);
-			actorId = UUID.fromString(subject);
 		}catch (IllegalArgumentException e){
 			return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
 		}
