@@ -15,8 +15,9 @@ const conversation: Conversation = {
   name: '',
   avatarUrl: '',
   directKey: 'user-1:user-2',
-  createdBy: user,
+  createdBy: { id: 'user-2', username: 'carlos', displayName: 'Carlos' },
   createdAt: '2026-11-13T20:00:00Z',
+  otherParticipant: user,
 };
 
 describe('Chat routes', () => {
@@ -88,6 +89,49 @@ describe('Chat routes', () => {
     expect(account.querySelector('a[href="/chat"]')).not.toBeNull();
   });
 
+  it.each([
+    { label: 'Ana', item: conversation },
+    {
+      label: 'ana',
+      item: { ...conversation, otherParticipant: { ...user, displayName: '   ' } },
+    },
+    {
+      label: 'Equipo',
+      item: { ...conversation, type: 'GROUP' as const, name: 'Equipo', otherParticipant: null },
+    },
+    { label: 'Chat direct-1', item: { ...conversation, otherParticipant: null } },
+  ])('shows "$label" from the initial conversation response', async ({ label, item }) => {
+    await restoreSession();
+    const harness = await RouterTestingHarness.create('/chat');
+    requests.expectOne('/api/conversations').flush([item]);
+    const page = await render(harness);
+    const button = page.querySelector<HTMLButtonElement>('ul[aria-labelledby="conversations-title"] button')!;
+
+    expect(button.textContent?.trim()).toBe(label);
+    button.click();
+    flushEmptyHistory(conversation.id);
+    await render(harness);
+    expect(page.querySelector('section[aria-live] h2')?.textContent).toBe(label);
+    requests.expectNone((request) => request.url === '/api/users');
+  });
+
+  it('keeps the participant name after the chat page is recreated', async () => {
+    await restoreSession();
+    const harness = await RouterTestingHarness.create('/chat');
+    requests.expectOne('/api/conversations').flush([conversation]);
+    await render(harness);
+
+    await harness.navigateByUrl('/account');
+    requests.expectOne('/api/users/me').flush(user);
+    await render(harness);
+    await harness.navigateByUrl('/chat');
+    requests.expectOne('/api/conversations').flush([conversation]);
+    const page = await render(harness);
+
+    expect(page.querySelector('ul[aria-labelledby="conversations-title"] button')?.textContent?.trim())
+      .toBe('Ana');
+  });
+
   it('selects listed conversations and keeps one entry when opening the same direct chat twice', async () => {
     await restoreSession();
     const harness = await RouterTestingHarness.create();
@@ -96,6 +140,7 @@ describe('Chat routes', () => {
     let page = await render(harness);
     const listSelector = 'ul[aria-labelledby="conversations-title"] button';
     page.querySelector<HTMLButtonElement>(listSelector)!.click();
+    flushEmptyHistory(conversation.id);
     page = await render(harness);
     expect(page.querySelector(listSelector)?.getAttribute('aria-pressed')).toBe('true');
 
@@ -129,6 +174,7 @@ describe('Chat routes', () => {
       statusText: 'Created',
     });
     await render(harness);
+    flushEmptyHistory(conversation.id);
 
     initialList.flush([]);
     await render(harness);
@@ -165,6 +211,7 @@ describe('Chat routes', () => {
     const page = await render(harness);
     const chats = page.querySelectorAll<HTMLButtonElement>('ul[aria-labelledby="conversations-title"] button');
     chats[0].click();
+    flushEmptyHistory(conversation.id);
     await render(harness);
     return { harness, page, chats };
   }
@@ -185,6 +232,131 @@ describe('Chat routes', () => {
 
   const messagesUrl = '/api/conversations/direct-1/messages';
 
+  function flushEmptyHistory(conversationId: string) {
+    requests.expectOne({ method: 'GET', url: `/api/conversations/${conversationId}/messages?limit=30` })
+      .flush({ items: [], hasMore: false, nextBefore: null });
+  }
+
+  async function openChatWithPendingHistory() {
+    await restoreSession();
+    const harness = await RouterTestingHarness.create('/chat');
+    requests.expectOne('/api/conversations').flush([
+      conversation,
+      { ...conversation, id: 'direct-2' },
+    ]);
+    const page = await render(harness);
+    const chats = page.querySelectorAll<HTMLButtonElement>('ul[aria-labelledby="conversations-title"] button');
+    chats[0].click();
+    const initial = requests.expectOne({ method: 'GET', url: `${messagesUrl}?limit=30` });
+    await render(harness);
+    return { harness, page, chats, initial };
+  }
+
+  function historyMessage(number: number) {
+    return {
+      messageId: `message-${number}`,
+      senderId: user.id,
+      senderUsername: user.username,
+      content: `Mensaje ${number}`,
+      createdAt: `2026-11-13T20:${String(number).padStart(2, '0')}:00Z`,
+    };
+  }
+
+  function messageContents(page: HTMLElement) {
+    return [...page.querySelectorAll('[aria-label="Mensajes"] li p:last-child')]
+      .map((element) => element.textContent);
+  }
+
+  function historyAction(page: HTMLElement) {
+    return page.querySelector<HTMLButtonElement>('section[aria-live] > button')!;
+  }
+
+  it('loads older pages with the server cursor and preserves messages when retrying', async () => {
+    const { harness, page, chats, initial } = await openChatWithPendingHistory();
+    expect(page.textContent).toContain('Cargando mensajes');
+    chats[0].click();
+    requests.expectNone((request) => request.method === 'GET' && request.url === messagesUrl);
+    initial.flush({ items: [historyMessage(3), historyMessage(2)], hasMore: true, nextBefore: 'message-2' });
+    await render(harness);
+    expect(messageContents(page)).toEqual(['Mensaje 2', 'Mensaje 3']);
+    expect(page.querySelector('[aria-label="Mensajes"]')?.textContent).toContain('ana');
+
+    historyAction(page).click();
+    await render(harness);
+    expect(historyAction(page).disabled).toBe(true);
+    historyAction(page).click();
+    requests.expectOne({ method: 'GET', url: `${messagesUrl}?limit=30&before=message-2` })
+      .flush(null, { status: 500, statusText: 'Server error' });
+    await render(harness);
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain('No se pudieron cargar');
+    expect(messageContents(page)).toEqual(['Mensaje 2', 'Mensaje 3']);
+
+    historyAction(page).click();
+    requests.expectOne({ method: 'GET', url: `${messagesUrl}?limit=30&before=message-2` })
+      .flush({ items: [historyMessage(2), historyMessage(1)], hasMore: false, nextBefore: null });
+    await render(harness);
+    expect(messageContents(page)).toEqual(['Mensaje 1', 'Mensaje 2', 'Mensaje 3']);
+    expect(historyAction(page)).toBeNull();
+  });
+
+  it('retries a failed initial page without sending before and shows an empty history', async () => {
+    const { harness, page, initial } = await openChatWithPendingHistory();
+    initial.flush(null, { status: 500, statusText: 'Server error' });
+    await render(harness);
+    historyAction(page).click();
+    flushEmptyHistory(conversation.id);
+    await render(harness);
+
+    expect(page.textContent).toContain('Aún no hay mensajes');
+    expect(page.querySelector('[role="alert"]')).toBeNull();
+    expect(historyAction(page)).toBeNull();
+  });
+
+  it('keeps late history responses in their original conversation and reuses loaded pages', async () => {
+    const { harness, page, chats, initial } = await openChatWithPendingHistory();
+    chats[1].click();
+    requests.expectOne({ method: 'GET', url: '/api/conversations/direct-2/messages?limit=30' })
+      .flush({ items: [historyMessage(10)], hasMore: false, nextBefore: null });
+    await render(harness);
+    initial.flush({ items: [historyMessage(3)], hasMore: false, nextBefore: null });
+    await render(harness);
+    expect(messageContents(page)).toEqual(['Mensaje 10']);
+
+    chats[0].click();
+    await render(harness);
+    expect(messageContents(page)).toEqual(['Mensaje 3']);
+    requests.expectNone((request) => request.method === 'GET' && request.url === messagesUrl);
+  });
+
+  it.each([true, false])('deduplicates a sent message when confirmation arrives first=%s', async (confirmationFirst) => {
+    const { harness, page, initial } = await openChatWithPendingHistory();
+    enterDraft(page, 'Mensaje 3');
+    submitMessage(page);
+    const send = requests.expectOne({ method: 'POST', url: messagesUrl });
+    await render(harness);
+    const confirm = () => send.flush({
+      id: 'message-3', conversationId: conversation.id, senderId: user.id,
+      content: 'Mensaje 3', createdAt: historyMessage(3).createdAt,
+    }, { status: 201, statusText: 'Created' });
+    const load = () => initial.flush({
+      items: [historyMessage(4), historyMessage(3), historyMessage(2)], hasMore: false, nextBefore: null,
+    });
+
+    if (confirmationFirst) {
+      confirm();
+      await render(harness);
+      load();
+    } else {
+      load();
+      await render(harness);
+      confirm();
+    }
+    await render(harness);
+
+    expect(messageContents(page)).toEqual(['Mensaje 2', 'Mensaje 3', 'Mensaje 4']);
+    expect(draftField(page).value).toBe('');
+  });
+
   it('blocks blank and repeated submissions and only shows the confirmed message', async () => {
     const { harness, page } = await openComposer();
     const sendButton = draftField(page).form!.querySelector('button')!;
@@ -198,7 +370,7 @@ describe('Chat routes', () => {
     submitMessage(page);
     await render(harness);
     expect(sendButton.disabled).toBe(true);
-    expect(page.querySelector('[aria-label="Mensajes enviados"]')).toBeNull();
+    expect(page.querySelector('[aria-label="Mensajes"]')).toBeNull();
     const send = requests.expectOne({ method: 'POST', url: messagesUrl });
     expect(send.request.body).toEqual({ content: 'Hola' });
     send.flush({
@@ -206,7 +378,7 @@ describe('Chat routes', () => {
       content: 'Hola', createdAt: conversation.createdAt,
     }, { status: 201, statusText: 'Created' });
     await render(harness);
-    expect(page.querySelector('[aria-label="Mensajes enviados"]')?.textContent).toBe('Hola');
+    expect(page.querySelector('[aria-label="Mensajes"]')?.textContent).toBe('Hola');
     expect(draftField(page).value).toBe('');
   });
 
@@ -216,6 +388,7 @@ describe('Chat routes', () => {
     submitMessage(page);
     const send = requests.expectOne(messagesUrl);
     chats[1].click();
+    flushEmptyHistory('direct-2');
     await render(harness);
     send.flush(null, { status: 500, statusText: 'Server error' });
     await render(harness);
@@ -243,6 +416,7 @@ describe('Chat routes', () => {
     submitMessage(page);
     const send = requests.expectOne(messagesUrl);
     chats[1].click();
+    flushEmptyHistory('direct-2');
     await render(harness);
     enterDraft(page, 'Borrador del segundo chat');
     submitMessage(page);
@@ -252,12 +426,12 @@ describe('Chat routes', () => {
       content: 'Para el primer chat', createdAt: conversation.createdAt,
     }, { status: 201, statusText: 'Created' });
     await render(harness);
-    expect(page.querySelector('[aria-label="Mensajes enviados"]')).toBeNull();
+    expect(page.querySelector('[aria-label="Mensajes"]')).toBeNull();
     expect(draftField(page).value).toBe('Borrador del segundo chat');
 
     chats[0].click();
     await render(harness);
-    expect(page.querySelector('[aria-label="Mensajes enviados"]')?.textContent).toBe('Para el primer chat');
+    expect(page.querySelector('[aria-label="Mensajes"]')?.textContent).toBe('Para el primer chat');
     expect(draftField(page).value).toBe('');
   });
 });

@@ -6,11 +6,11 @@ import com.learning.mocksap.common.helper.ConversationAccessService;
 import com.learning.mocksap.common.helper.ConversationUtilities;
 import com.learning.mocksap.conversation.dto.request.CreateDirectConversationRequest;
 import com.learning.mocksap.conversation.dto.response.ConversationDto;
+import com.learning.mocksap.conversation.dto.response.ConversationProjection;
 import com.learning.mocksap.conversation.dto.response.DirectConversationResult;
 import com.learning.mocksap.conversation.dto.response.State;
 import com.learning.mocksap.conversation.entity.ConversationEntity;
 import com.learning.mocksap.conversation.entity.ConversationMemberEntity;
-import com.learning.mocksap.conversation.repository.ConversationMemberRepository;
 import com.learning.mocksap.conversation.repository.ConversationRepository;
 import com.learning.mocksap.conversation.type.ConversationRole;
 import com.learning.mocksap.conversation.type.ConversationType;
@@ -37,14 +37,12 @@ import java.util.UUID;
 public class ConversationService {
     private final UserRepository userRepository;
     private final ConversationRepository conversationRepository;
-    private final ConversationMemberRepository memberRepository;
     private final ConversationAccessService conversationAccessService;
     private final MessageRepository messageRepository;
 
-    public ConversationService(UserRepository userRepository, ConversationRepository conversationRepository, ConversationMemberRepository conversationMemberRepository, ConversationAccessService conversationAccessService, MessageRepository messageRepository) {
+    public ConversationService(UserRepository userRepository, ConversationRepository conversationRepository, ConversationAccessService conversationAccessService, MessageRepository messageRepository) {
         this.userRepository = userRepository;
         this.conversationRepository = conversationRepository;
-        this.memberRepository = conversationMemberRepository;
         this.conversationAccessService = conversationAccessService;
         this.messageRepository = messageRepository;
     }
@@ -63,7 +61,7 @@ public class ConversationService {
         Optional<ConversationEntity> conversation = conversationRepository.findByDirectKey(directKey);
 
         if(conversation.isPresent()){
-            return new DirectConversationResult(ConversationDto.fromEntity(conversation.get()), State.OBTAINED);
+            return new DirectConversationResult(ConversationDto.fromEntity(conversation.get(), userB), State.OBTAINED);
         }
 
         ConversationEntity newConversation = new ConversationEntity();
@@ -75,15 +73,15 @@ public class ConversationService {
         newConversation.addMember(userB, ConversationRole.MEMBER);
         ConversationEntity theConversation = conversationRepository.save(newConversation);
 
-        return new DirectConversationResult(ConversationDto.fromEntity(theConversation), State.CREATED);
+        return new DirectConversationResult(ConversationDto.fromEntity(theConversation, userB), State.CREATED);
     }
 
     @Transactional(readOnly = true)
     public List<ConversationDto> getConversations(UUID userId) {
         UserEntity user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("404", "Usuario no encontrado"));
-        List<ConversationEntity> conversations = conversationRepository.findAllByMemberId(user.getId());
-        return conversations.stream().map(ConversationDto::fromEntity).toList();
+        List<ConversationProjection> conversations = conversationRepository.findAllByMemberId(user.getId());
+        return conversations.stream().map(ConversationProjection::toDto).toList();
     }
 
     @Transactional

@@ -16,6 +16,7 @@ const conversation: Conversation = {
   directKey: 'user-1:user-2',
   createdBy: user,
   createdAt: '2026-11-13T20:00:00Z',
+  otherParticipant: user,
 };
 
 describe('ChatApi', () => {
@@ -67,6 +68,26 @@ describe('ChatApi', () => {
     expect(request.request.body).toEqual({ username: user.username });
     request.flush(conversation, { status, statusText });
     expect(await result).toEqual(conversation);
+  });
+
+  it.each([undefined, 'cursor-id'])('loads history with before=%s and normalizes message IDs', async (before) => {
+    const result = firstValueFrom(api.getMessageHistory('conversation/1', before));
+    const request = requests.expectOne((request) => request.method === 'GET'
+      && request.url === '/api/conversations/conversation%2F1/messages');
+    expect(request.request.params.get('limit')).toBe('30');
+    expect(request.request.params.get('before')).toBe(before ?? null);
+    request.flush({
+      items: [{ messageId: 'message-1', senderId: user.id, senderUsername: user.username,
+        content: 'Hola', createdAt: conversation.createdAt }],
+      hasMore: true,
+      nextBefore: 'message-1',
+    });
+    expect(await result).toEqual({
+      items: [{ id: 'message-1', conversationId: 'conversation/1', senderId: user.id,
+        senderUsername: user.username, content: 'Hola', createdAt: conversation.createdAt }],
+      hasMore: true,
+      nextBefore: 'message-1',
+    });
   });
 
   it('posts text to the conversation and returns the message confirmed by the server', async () => {

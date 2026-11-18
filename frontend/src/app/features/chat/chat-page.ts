@@ -6,6 +6,14 @@ import type { User } from '../../core/auth/auth';
 import { ChatApi } from '../../core/chat/chat-api';
 import type { Conversation, Message } from '../../core/chat/chat-api';
 
+interface MessageHistoryState {
+  loaded: boolean;
+  loading: boolean;
+  error: boolean;
+  hasMore: boolean;
+  nextBefore: string | null;
+}
+
 @Component({
   imports: [FormsModule, RouterLink],
   template: `
@@ -70,7 +78,7 @@ import type { Conversation, Message } from '../../core/chat/chat-api';
             <ul class="m-0 grid list-none gap-1 p-0" aria-labelledby="conversations-title">
               @for (conversation of conversations(); track conversation.id) {
                 <li>
-                  <button type="button" (click)="selectedId.set(conversation.id)"
+                  <button type="button" (click)="selectConversation(conversation.id)"
                     [attr.aria-pressed]="selectedId() === conversation.id" [disabled]="!!opening()"
                     class="w-full truncate rounded-lg bg-transparent px-3 py-2 text-left text-emerald-950
                       hover:bg-emerald-50 aria-pressed:bg-emerald-100 aria-pressed:font-semibold">
@@ -86,11 +94,33 @@ import type { Conversation, Message } from '../../core/chat/chat-api';
       <section class="min-h-56 min-w-0 rounded-2xl p-5 ring-1 ring-emerald-950/10" aria-live="polite">
         @if (selected(); as conversation) {
           <h2 class="mt-0 wrap-break-word text-xl font-semibold">{{ conversationLabel(conversation) }}</h2>
-          <p class="text-sm text-emerald-950/75">El historial de mensajes aún no está disponible.</p>
-          @if (messages()[conversation.id]; as confirmedMessages) {
-            <ul aria-label="Mensajes enviados" class="grid list-none gap-2 p-0">
-              @for (message of confirmedMessages; track message.id) {
+          @if (history()[conversation.id]; as state) {
+            @if (state.loading && !state.loaded) {
+              <p role="status" class="text-sm">Cargando mensajes…</p>
+            }
+            @if (state.error) {
+              <p role="alert" class="text-sm">No se pudieron cargar los mensajes.</p>
+              <button type="button" class="rounded-lg px-3 py-2" [disabled]="state.loading"
+                (click)="loadHistory(conversation.id, state.loaded)">Reintentar historial</button>
+            } @else if (state.hasMore) {
+              <button type="button" class="rounded-lg px-3 py-2" [disabled]="state.loading"
+                (click)="loadHistory(conversation.id, true)">
+                {{ state.loading ? 'Cargando mensajes…' : 'Cargar mensajes anteriores' }}
+              </button>
+            }
+            @if (state.loaded && !messages()[conversation.id]?.length) {
+              <p class="text-sm text-emerald-950/75">Aún no hay mensajes.</p>
+            }
+          }
+          @if (messages()[conversation.id]?.length) {
+            <ul aria-label="Mensajes" class="grid list-none gap-2 p-0">
+              @for (message of messages()[conversation.id]; track message.id) {
                 <li class="justify-self-end max-w-full rounded-xl bg-emerald-100 px-4 py-2">
+                  @if (message.senderUsername) {
+                    <p class="m-0 mb-1 text-sm font-medium">{{ message.senderUsername }}</p>
+                  } @else if (!message.senderId) {
+                    <p class="m-0 mb-1 text-sm font-medium">Sistema</p>
+                  }
                   <p class="m-0 whitespace-pre-wrap wrap-break-word">{{ message.content }}</p>
                 </li>
               }
@@ -121,7 +151,6 @@ import type { Conversation, Message } from '../../core/chat/chat-api';
 })
 export class ChatPage {
   private readonly api = inject(ChatApi);
-  private readonly recipients = signal<Record<string, string>>({});
   protected prefix = '';
   protected readonly conversations = signal<Conversation[]>([]);
   protected readonly selectedId = signal<string | null>(null);
@@ -136,6 +165,7 @@ export class ChatPage {
   protected readonly searchError = signal('');
   protected readonly drafts = signal<Partial<Record<string, string>>>({});
   protected readonly messages = signal<Partial<Record<string, Message[]>>>({});
+  protected readonly history = signal<Partial<Record<string, MessageHistoryState>>>({});
   protected readonly sendErrors = signal<Partial<Record<string, boolean>>>({});
   protected readonly sendingId = signal<string | null>(null);
 
@@ -185,13 +215,12 @@ export class ChatPage {
     this.searchError.set('');
     try {
       const conversation = await firstValueFrom(this.api.openDirect(user.username));
-      this.recipients.update((current) => ({ ...current, [conversation.id]: user.displayName }));
       this.conversations.update((current) =>
         current.some((item) => item.id === conversation.id)
           ? current.map((item) => item.id === conversation.id ? conversation : item)
           : [conversation, ...current],
       );
-      this.selectedId.set(conversation.id);
+      this.selectConversation(conversation.id);
     } catch {
       this.searchError.set('No se pudo abrir la conversación. Vuelve a intentarlo.');
     } finally {
@@ -199,8 +228,57 @@ export class ChatPage {
     }
   }
 
+  protected selectConversation(conversationId: string) {
+    this.selectedId.set(conversationId);
+    if (!this.history()[conversationId]?.loaded) void this.loadHistory(conversationId);
+  }
+
+  protected async loadHistory(conversationId: string, older = false) {
+    const previous = this.history()[conversationId] ?? {
+      loaded: false, loading: false, error: false, hasMore: false, nextBefore: null,
+    };
+    if (previous.loading || (older && (!previous.hasMore || !previous.nextBefore))) return;
+
+    this.history.update((current) => ({
+      ...current,
+      [conversationId]: { ...previous, loading: true, error: false },
+    }));
+
+    try {
+      const page = await firstValueFrom(this.api.getMessageHistory(
+        conversationId,
+        older ? previous.nextBefore! : undefined,
+      ));
+      this.messages.update((current) => {
+        const existing = current[conversationId] ?? [];
+        const byId = new Map([...page.items].reverse().map((message) => [message.id, message]));
+        for (const message of existing) {
+          byId.set(message.id, { ...message, ...byId.get(message.id) });
+        }
+        return { ...current, [conversationId]: [...byId.values()] };
+      });
+      this.history.update((current) => ({
+        ...current,
+        [conversationId]: {
+          loaded: true, loading: false, error: false,
+          hasMore: page.hasMore, nextBefore: page.nextBefore,
+        },
+      }));
+    } catch {
+      this.history.update((current) => ({
+        ...current,
+        [conversationId]: { ...previous, loading: false, error: true },
+      }));
+    }
+  }
+
   protected conversationLabel(conversation: Conversation) {
-    return conversation.name || this.recipients()[conversation.id] || `Chat ${conversation.id}`;
+    if (conversation.type === 'DIRECT') {
+      const participant = conversation.otherParticipant;
+      return participant?.displayName?.trim() || participant?.username || conversation.name || `Chat ${conversation.id}`;
+    }
+
+    return conversation.name || `Chat ${conversation.id}`;
   }
 
   protected updateDraft(conversationId: string, draft: string) {
@@ -215,10 +293,11 @@ export class ChatPage {
     this.sendErrors.update((current) => ({ ...current, [conversationId]: false }));
     try {
       const message = await firstValueFrom(this.api.sendMessage(conversationId, draft));
-      this.messages.update((current) => ({
-        ...current,
-        [conversationId]: [...(current[conversationId] ?? []), message],
-      }));
+      this.messages.update((current) => {
+        const byId = new Map((current[conversationId] ?? []).map((item) => [item.id, item]));
+        byId.set(message.id, { ...byId.get(message.id), ...message });
+        return { ...current, [conversationId]: [...byId.values()] };
+      });
       this.updateDraft(conversationId, '');
     } catch {
       this.sendErrors.update((current) => ({ ...current, [conversationId]: true }));

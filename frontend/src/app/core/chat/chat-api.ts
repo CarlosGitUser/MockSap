@@ -1,5 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
+import { map } from 'rxjs';
 import type { User } from '../auth/auth';
 
 export interface Conversation {
@@ -10,14 +11,36 @@ export interface Conversation {
   directKey: string | null;
   createdBy: User;
   createdAt: string;
+  otherParticipant: User | null;
 }
 
 export interface Message {
   id: string;
   conversationId: string;
   senderId: string | null;
+  senderUsername?: string | null;
   content: string;
   createdAt: string;
+}
+
+interface HistoryMessage {
+  messageId: string;
+  senderId: string | null;
+  senderUsername: string | null;
+  content: string;
+  createdAt: string;
+}
+
+interface MessageHistoryResponse {
+  items: HistoryMessage[];
+  hasMore: boolean;
+  nextBefore: string | null;
+}
+
+export interface MessageHistory {
+  items: Message[];
+  hasMore: boolean;
+  nextBefore: string | null;
 }
 
 const conversationsUrl = '/api/conversations';
@@ -36,6 +59,23 @@ export class ChatApi {
 
   openDirect(username: string) {
     return this.http.post<Conversation>(`${conversationsUrl}/direct`, { username });
+  }
+
+  getMessageHistory(conversationId: string, before?: string) {
+    const id = encodeURIComponent(conversationId);
+    const params: Record<string, string> = { limit: '30' };
+    if (before) params['before'] = before;
+
+    return this.http.get<MessageHistoryResponse>(`${conversationsUrl}/${id}/messages`, { params }).pipe(
+      map((response): MessageHistory => ({
+        ...response,
+        items: response.items.map(({ messageId, ...message }) => ({
+          ...message,
+          id: messageId,
+          conversationId,
+        })),
+      })),
+    );
   }
 
   sendMessage(conversationId: string, content: string) {
