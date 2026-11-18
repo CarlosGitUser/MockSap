@@ -4,15 +4,23 @@ import com.learning.mocksap.conversation.dto.request.CreateDirectConversationReq
 import com.learning.mocksap.conversation.dto.response.ConversationDto;
 import com.learning.mocksap.conversation.dto.response.DirectConversationResult;
 import com.learning.mocksap.conversation.dto.response.State;
+import com.learning.mocksap.message.MessageService;
+import com.learning.mocksap.message.dto.request.GetMessageRequest;
 import com.learning.mocksap.message.dto.request.SendMessageRequest;
+import com.learning.mocksap.message.dto.response.MessageDto;
+import com.learning.mocksap.message.dto.response.MessageHistoryResponse;
 import com.learning.mocksap.message.dto.response.MessageResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -21,12 +29,15 @@ import java.util.UUID;
  */
 @RestController
 @RequestMapping("/conversations")
+@Validated
 public class ConversationController {
 
 	private final ConversationService service;
+	private final MessageService messageService;
 
-	public ConversationController(ConversationService service) {
+	public ConversationController(ConversationService service, MessageService messageService) {
 		this.service = service;
+		this.messageService = messageService;
 	}
 
 
@@ -54,5 +65,16 @@ public class ConversationController {
 
 		MessageResponse response = service.sendMessage(conversationId, actorId, message);
 		return ResponseEntity.status(HttpStatus.CREATED).body(response);
+	}
+
+	@GetMapping("/{id}/messages")
+	public ResponseEntity<MessageHistoryResponse> getMessages(
+			@PathVariable("id") UUID id,
+			@RequestParam(name = "before", required = false) UUID msgId,
+			@RequestParam(name = "limit", required = false, defaultValue = "30")@Min(1) @Max(100) int limit,
+			@AuthenticationPrincipal UUID subject
+	){
+		MessageHistoryResponse response = messageService.getHistory(id, subject, msgId, limit);
+		return ResponseEntity.ok(response);
 	}
 }

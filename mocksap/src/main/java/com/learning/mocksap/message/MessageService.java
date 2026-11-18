@@ -1,6 +1,16 @@
 package com.learning.mocksap.message;
 
+import com.learning.mocksap.common.exceptions.ResourceNotFoundException;
+import com.learning.mocksap.common.helper.ConversationAccessService;
+import com.learning.mocksap.message.dto.response.MessageDto;
+import com.learning.mocksap.message.dto.response.MessageHistoryResponse;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.UUID;
 
 /**
  * Casos de uso de envío, historial y lectura de mensajes.
@@ -8,4 +18,52 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class MessageService {
+
+    private final ConversationAccessService conversationAccessService;
+    private final MessageRepository messageRepository;
+
+    public MessageService(ConversationAccessService conversationAccessService, MessageRepository messageRepository) {
+        this.conversationAccessService = conversationAccessService;
+        this.messageRepository = messageRepository;
+    }
+
+    @Transactional(readOnly = true)
+    public MessageHistoryResponse getHistory(
+            UUID conversationId,
+            UUID userId,
+            UUID before,
+            int limit
+    ){
+        conversationAccessService.requireMembership(conversationId, userId);
+        Pageable pageable = PageRequest.of(0, limit + 1);
+
+        List<MessageDto> rows;
+
+        if(before == null){
+            rows = messageRepository.findLatestHistory(conversationId, pageable);
+        } else {
+            MessageEntity reference = messageRepository.findByIdAndConversation_Id(before, conversationId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Mensaje de referencia no encontrado"));
+            rows = messageRepository.findHistoryBefore(
+                    conversationId,
+                    reference.getCreatedAt(),
+                    reference.getId(),
+                    pageable
+            );
+        }
+
+        boolean hasMore = rows.size() > limit;
+        List<MessageDto> items = rows.stream()
+                .limit(limit)
+                .toList();
+
+        UUID nextBefore = hasMore ?
+                items.getLast().messageId()
+                : null;
+        return new MessageHistoryResponse(
+                items,
+                hasMore,
+                nextBefore
+        );
+    }
 }

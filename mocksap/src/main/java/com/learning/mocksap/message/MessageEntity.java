@@ -11,6 +11,10 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
+@Table(indexes = @Index(
+        name = "idx_message_conversation_created_at_id",
+        columnList = "conversation_id, created_at DESC, id DESC"
+))
 @NoArgsConstructor
 @Getter
 public class MessageEntity {
