@@ -1,6 +1,6 @@
 # feat: frontend-redesign
 brainstorm: .pom/brainstorms/frontend-redesign.md
-status: in-progress
+status: done
 
 ## Goal
 
@@ -29,7 +29,7 @@ Dar a MockSap una identidad índigo y lavanda adecuada para portafolio. Hacer qu
 - [x] 6. Rediseñar la cabecera y las burbujas del chat activo. Identificar mensajes propios, recibidos, de sistema y de autoría desconocida. Cubrir con la suite la presentación de los cuatro casos y la hora del mensaje — done when: `npm.cmd --prefix frontend test -- --watch=false --include=src/app/features/chat/chat-page.spec.ts`
 - [x] 7. Dar al historial un área desplazable con el editor siempre accesible dentro del panel. Conservar la posición de lectura al cargar una página anterior del mismo chat. Mantener envío, borrador, carga de historial y reintentos — done when: `npm.cmd --prefix frontend test -- --watch=false --include=src/app/features/chat/chat-page.spec.ts`
 - [x] 8. Extender la identidad visual a `/login` y `/account` con los mismos campos, acciones y estilos de estado. Verificar validación de formularios, registro y acceso a la cuenta con las suites existentes — done when: `npm.cmd --prefix frontend test -- --watch=false --include=src/app/features/auth/auth-pages.spec.ts --include=src/app/features/chat/chat-page.spec.ts`
-- [ ] 9. Full verification — done when: `npm.cmd --prefix frontend test -- --watch=false; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm.cmd --prefix frontend run build`
+- [x] 9. Full verification — done when: `npm.cmd --prefix frontend test -- --watch=false; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm.cmd --prefix frontend run build`
 
 ## Notes
 
@@ -61,3 +61,7 @@ reviewed: 2026-11-19
 - El paso 6 pasó las 25 pruebas de chat y el build de producción. En Brave con datos ficticios, comprobé los cuatro tipos de burbuja, la conversión de la hora UTC a la hora local en formato de 24 horas y el ajuste de texto largo a un ancho de ventana de 320 px.
 - El paso 7 pasó las 26 pruebas de chat y el build de producción. En Brave, cargué tres páginas ficticias de 30, 30 y 12 mensajes. La posición del mensaje de referencia varió menos de un píxel al cargar páginas anteriores, incluso al desaparecer el botón de paginación. El editor quedó visible a 1440 × 900 y 320 × 420 px. El envío desde el final mostró el mensaje confirmado y limpió el borrador.
 - El paso 8 pasó las 32 pruebas específicas y el build de producción. En Brave con datos ficticios comprobé campos obligatorios, credenciales rechazadas, validación y usuario duplicado en registro, inicio automático tras registrarse, consulta y reintento de perfil, vínculo de vuelta a chats, error y reintento al cerrar sesión y redirección al acceso desde la cuenta protegida. Las tarjetas se ajustaron a 320 y 1440 px.
+- El paso 9 pasó las 50 pruebas del frontend y el build de producción. La revisión de la rama contrastó los cambios con los flujos, contratos y pruebas del plan.
+- En Brave probé dos cuentas ficticias con Spring Boot y PostgreSQL en un entorno temporal. A 1440 y 768 px se mostraron los dos paneles. A 360 y 320 px comprobé la navegación de un panel, la devolución de foco y la recuperación del borrador. La ventana móvil simulada de 320 × 420 px mantuvo el editor accesible. Verifiqué Tab, Enter y Espacio durante el acceso, la búsqueda y la apertura de chat.
+- Con 72 mensajes iniciales, un error temporal de envío conservó el borrador. El reintento añadió un mensaje que persistió tras recargar y se mostró como propio para la primera cuenta y recibido para la segunda. El historial llegó a 73 mensajes en tres páginas. La posición de lectura varió 0.05 y 0.30 px al cargar páginas anteriores. También comprobé el ajuste de texto largo, el cierre de sesión y la continuidad de la segunda sesión.
+- Verifiqué los contrastes del texto y de los controles con los colores del build. Guardé `mocksap-escritorio.jpg` (1440 × 900) y `mocksap-movil.jpg` (360 × 800) con datos ficticios.
