@@ -5,12 +5,10 @@ import com.learning.mocksap.common.exceptions.SelfConversationException;
 import com.learning.mocksap.common.helper.ConversationAccessService;
 import com.learning.mocksap.common.helper.ConversationUtilities;
 import com.learning.mocksap.conversation.dto.request.CreateDirectConversationRequest;
-import com.learning.mocksap.conversation.dto.response.ConversationDto;
-import com.learning.mocksap.conversation.dto.response.ConversationProjection;
-import com.learning.mocksap.conversation.dto.response.DirectConversationResult;
-import com.learning.mocksap.conversation.dto.response.State;
+import com.learning.mocksap.conversation.dto.response.*;
 import com.learning.mocksap.conversation.entity.ConversationEntity;
 import com.learning.mocksap.conversation.entity.ConversationMemberEntity;
+import com.learning.mocksap.conversation.repository.ConversationMemberRepository;
 import com.learning.mocksap.conversation.repository.ConversationRepository;
 import com.learning.mocksap.conversation.type.ConversationRole;
 import com.learning.mocksap.conversation.type.ConversationType;
@@ -39,12 +37,14 @@ public class ConversationService {
     private final ConversationRepository conversationRepository;
     private final ConversationAccessService conversationAccessService;
     private final MessageRepository messageRepository;
+    private final ConversationMemberRepository conversationMemberRepository;
 
-    public ConversationService(UserRepository userRepository, ConversationRepository conversationRepository, ConversationAccessService conversationAccessService, MessageRepository messageRepository) {
+    public ConversationService(UserRepository userRepository, ConversationRepository conversationRepository, ConversationAccessService conversationAccessService, MessageRepository messageRepository, ConversationMemberRepository conversationMemberRepository) {
         this.userRepository = userRepository;
         this.conversationRepository = conversationRepository;
         this.conversationAccessService = conversationAccessService;
         this.messageRepository = messageRepository;
+        this.conversationMemberRepository = conversationMemberRepository;
     }
 
     @Transactional
@@ -92,5 +92,19 @@ public class ConversationService {
         MessageEntity saved = messageRepository.save(message);
 
         return MessageResponse.fromEntity(saved);
+    }
+
+    public GroupDetailsDto getConversationDetails(UUID id, UUID userId) {
+        ConversationMemberEntity membership = conversationAccessService.requireMembership(id, userId);
+        ConversationEntity conversation = membership.getConversation();
+        List<ConversationMemberEntity> members = conversationMemberRepository.findByConversationIdWithUsers(id);
+        List<MemberDto> memberDtos = members.stream()
+                .map(MemberDto::toDto)
+                .toList();
+        return new GroupDetailsDto(
+                conversation.getName(),
+                conversation.getAvatarUrl(),
+                memberDtos
+        );
     }
 }

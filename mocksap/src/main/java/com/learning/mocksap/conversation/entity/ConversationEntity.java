@@ -46,6 +46,7 @@ public class ConversationEntity {
 
     @OneToMany(mappedBy = "conversation", orphanRemoval = true, cascade = CascadeType.PERSIST)
     @Setter(AccessLevel.NONE)
+    @OrderBy("joinedAt ASC")
     List<ConversationMemberEntity> members = new ArrayList<>();
 
     @Column(name = "created_at", updatable = false)

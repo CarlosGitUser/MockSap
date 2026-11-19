@@ -2,8 +2,11 @@ package com.learning.mocksap.conversation.repository;
 
 import com.learning.mocksap.conversation.entity.ConversationMemberEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -11,4 +14,11 @@ import java.util.UUID;
 public interface ConversationMemberRepository extends JpaRepository<ConversationMemberEntity, UUID> {
     Optional<ConversationMemberEntity> findByConversation_idAndMember_Id(
             UUID conversationId, UUID userId);
+    @Query("""
+    select m from ConversationMemberEntity m
+    left join fetch m.member
+    where m.conversation.id = :conversationId
+    order by m.joinedAt desc
+    """)
+    List<ConversationMemberEntity> findByConversationIdWithUsers(@Param("conversationId") UUID id);
 }
