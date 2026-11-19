@@ -5,6 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { AuthService, type User } from '../../core/auth/auth';
 import { ChatApi } from '../../core/chat/chat-api';
 import type { Conversation, Message } from '../../core/chat/chat-api';
+import { avatarInitials } from '../../shared/avatar-initials';
 
 interface MessageHistoryState {
   loaded: boolean;
@@ -65,7 +66,7 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
                   <li class="min-w-0">
                     <button #resultButton type="button" [disabled]="!!opening()"
                       (click)="openDirect(user, resultButton)" class="sidebar-row search-result">
-                      <span class="chat-avatar" aria-hidden="true">{{ initials(name) }}</span>
+                      <span class="avatar" aria-hidden="true">{{ initials(name) }}</span>
                       <span class="min-w-0 flex-1">
                         <span class="block truncate font-semibold">{{ name }}</span>
                         <span class="block truncate text-sm text-muted">
@@ -101,7 +102,7 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
                 <li class="min-w-0">
                   <button #chatButton type="button" (click)="selectConversation(conversation.id, chatButton)"
                     [attr.aria-pressed]="selectedId() === conversation.id" [disabled]="!!opening()" class="sidebar-row">
-                    <span class="chat-avatar" aria-hidden="true">{{ initials(label) }}</span>
+                    <span class="avatar" aria-hidden="true">{{ initials(label) }}</span>
                     <span class="min-w-0 truncate">{{ label }}</span>
                   </button>
                 </li>
@@ -117,7 +118,7 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
           @let label = conversationLabel(conversation);
           <header class="conversation-header mb-2 flex shrink-0 flex-wrap items-center justify-between gap-3 pb-3">
             <div class="flex min-w-0 flex-auto items-center gap-3">
-              <span class="chat-avatar conversation-avatar" aria-hidden="true">{{ initials(label) }}</span>
+              <span class="avatar avatar-accent conversation-avatar" aria-hidden="true">{{ initials(label) }}</span>
               <div class="min-w-0">
                 <h2 #conversationHeading tabindex="-1"
                   class="m-0 wrap-break-word text-xl font-semibold">{{ label }}</h2>
@@ -256,20 +257,7 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
       content: '';
     }
 
-    .chat-avatar {
-      display: grid;
-      flex: 0 0 2.25rem;
-      height: 2.25rem;
-      place-items: center;
-      border-radius: 50%;
-      background: var(--color-accent-soft);
-      color: var(--color-accent-hover);
-      font-size: 0.75rem;
-      font-weight: 700;
-    }
-
-    .sidebar-row[aria-pressed='true'] .chat-avatar,
-    .conversation-avatar {
+    .sidebar-row[aria-pressed='true'] .avatar {
       background: var(--color-accent);
       color: var(--color-surface);
     }
@@ -375,6 +363,7 @@ export class ChatPage {
   protected readonly history = signal<Partial<Record<string, MessageHistoryState>>>({});
   protected readonly sendErrors = signal<Partial<Record<string, boolean>>>({});
   protected readonly sendingId = signal<string | null>(null);
+  protected readonly initials = avatarInitials;
 
   constructor() {
     void this.loadConversations();
@@ -538,13 +527,6 @@ export class ChatPage {
         viewport.scrollTop = viewport.scrollHeight;
       }
     }, { injector: this.injector });
-  }
-
-  protected initials(label: string) {
-    const words = label.trim().normalize('NFC').split(/\s+/u);
-    const firstInitial = Array.from(words[0])[0] ?? '';
-    const lastInitial = words.length > 1 ? Array.from(words[words.length - 1])[0] : '';
-    return (firstInitial + lastInitial).toLocaleUpperCase('es') || '?';
   }
 
   protected conversationLabel(conversation: Conversation) {

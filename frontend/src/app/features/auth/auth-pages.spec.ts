@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
-import { SignInPage } from './auth-pages';
+import { AccountPage, SignInPage } from './auth-pages';
 
 describe('SignInPage', () => {
   let fixture: ComponentFixture<SignInPage>;
@@ -115,5 +115,35 @@ describe('SignInPage', () => {
     login.flush({ accessToken: 'token', user });
     await fixture.whenStable();
     expect(navigate).toHaveBeenCalledWith('/chat');
+  });
+});
+
+describe('AccountPage', () => {
+  it('announces a pending profile, displays the error and allows retry', async () => {
+    TestBed.configureTestingModule({
+      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+    });
+    const fixture = TestBed.createComponent(AccountPage);
+    const page = fixture.nativeElement as HTMLElement;
+    const requests = TestBed.inject(HttpTestingController);
+    fixture.detectChanges();
+
+    const consult = page.querySelector<HTMLButtonElement>('button.button-secondary')!;
+    expect(consult.disabled).toBe(true);
+    expect(page.querySelector('[role="status"]')?.textContent).toBe('Consultando perfil…');
+    requests.expectOne('/api/users/me').flush(null, { status: 500, statusText: 'Server error' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(page.querySelector('[role="alert"]')?.textContent).toBe('No se pudo consultar el perfil.');
+    expect(consult.disabled).toBe(false);
+
+    consult.click();
+    requests.expectOne('/api/users/me').flush({ id: '123', displayName: 'Ángela Núñez', username: 'angela' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(page.querySelector('[aria-hidden="true"]')?.textContent).toBe('ÁN');
+    expect(page.textContent).toContain('@angela');
+    expect(page.querySelector('[role="status"], [role="alert"]')).toBeNull();
+    requests.verify();
   });
 });
