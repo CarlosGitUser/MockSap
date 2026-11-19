@@ -1,10 +1,8 @@
 package com.learning.mocksap.conversation;
 
 import com.learning.mocksap.conversation.dto.request.CreateDirectConversationRequest;
-import com.learning.mocksap.conversation.dto.response.GroupDetailsDto;
-import com.learning.mocksap.conversation.dto.response.ConversationDto;
-import com.learning.mocksap.conversation.dto.response.DirectConversationResult;
-import com.learning.mocksap.conversation.dto.response.State;
+import com.learning.mocksap.conversation.dto.request.CreateGroupRequest;
+import com.learning.mocksap.conversation.dto.response.*;
 import com.learning.mocksap.message.MessageService;
 import com.learning.mocksap.message.dto.request.SendMessageRequest;
 import com.learning.mocksap.message.dto.response.MessageHistoryResponse;
@@ -71,6 +69,15 @@ public class ConversationController {
 		return result.state() == State.CREATED ?
 				ResponseEntity.status(HttpStatus.CREATED).body(result.conversation())
 				: ResponseEntity.ok(result.conversation());
+	}
+
+	@PostMapping("/group")
+	public ResponseEntity<CreateGroupResponse> createGroup(
+			 @AuthenticationPrincipal UUID userId,
+			 @Valid @RequestBody CreateGroupRequest request
+	){
+		CreateGroupResponse response = service.createGroup(userId, request);
+		return ResponseEntity.status(HttpStatus.CREATED).body(response);
 	}
 
 	@PostMapping("/{id}/messages")

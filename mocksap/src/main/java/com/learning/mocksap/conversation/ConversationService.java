@@ -5,6 +5,7 @@ import com.learning.mocksap.common.exceptions.SelfConversationException;
 import com.learning.mocksap.common.helper.ConversationAccessService;
 import com.learning.mocksap.common.helper.ConversationUtilities;
 import com.learning.mocksap.conversation.dto.request.CreateDirectConversationRequest;
+import com.learning.mocksap.conversation.dto.request.CreateGroupRequest;
 import com.learning.mocksap.conversation.dto.response.*;
 import com.learning.mocksap.conversation.entity.ConversationEntity;
 import com.learning.mocksap.conversation.entity.ConversationMemberEntity;
@@ -22,10 +23,9 @@ import com.learning.mocksap.user.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
-import java.util.Locale;
-import java.util.Optional;
-import java.util.UUID;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Casos de uso de conversaciones directas, grupos y membresías.
@@ -105,6 +105,63 @@ public class ConversationService {
                 conversation.getName(),
                 conversation.getAvatarUrl(),
                 memberDtos
+        );
+    }
+
+    @Transactional
+    public CreateGroupResponse createGroup(UUID userId, CreateGroupRequest request) {
+        UserEntity creator = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("404", "Usuario no encontrado"));
+
+        List<String> usernames = request.memberUsernames()
+                .stream()
+                .map(s -> s.toLowerCase(Locale.ROOT).trim())
+                .distinct()
+                .filter(u -> !u.equalsIgnoreCase(creator.getUsername()))
+                .toList();
+
+        if(usernames.isEmpty()){
+            throw new IllegalArgumentException("Lista no valida");
+        }
+
+        List<UserEntity> users = userRepository.findAllByUsernameIn(usernames);
+
+        Map<String, UserEntity> usersByUsername = users.stream()
+                .collect(Collectors.toMap(UserEntity::getUsername, Function.identity()));
+
+        List<String> missingUsernames = usernames.stream()
+                .filter(username -> !usersByUsername.containsKey(username))
+                .toList();
+
+        if(!missingUsernames.isEmpty()){
+            throw new ResourceNotFoundException(
+                    "Usuarios no encontrados: " + String.join(", ", missingUsernames)
+            );
+        }
+
+        ConversationEntity conversation = new ConversationEntity();
+        conversation.setName(request.name().trim());
+        conversation.setType(ConversationType.GROUP);
+        conversation.setAvatarUrl(request.avatarUrl());
+        conversation.setCreatedBy(creator);
+
+        conversation.addMember(creator, ConversationRole.ADMIN);
+
+        for(String username : usernames){
+            UserEntity invitedUser = usersByUsername.get(username);
+            conversation.addMember(invitedUser, ConversationRole.MEMBER);
+        }
+
+        ConversationEntity saved = conversationRepository.save(conversation);
+        List<MemberDto> membersDto = saved.getMembers()
+                .stream()
+                .map(MemberDto::toDto)
+                .toList();
+        return new CreateGroupResponse(
+                saved.getId(),
+                saved.getName(),
+                saved.getAvatarUrl(),
+                membersDto
         );
     }
 }
