@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { afterNextRender, Component, computed, ElementRef, inject, Injector, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -15,74 +15,84 @@ interface MessageHistoryState {
 }
 
 @Component({
+  selector: 'app-chat-page',
   imports: [FormsModule, RouterLink],
   template: `
-    <header class="mb-5 flex items-center justify-between gap-4">
-      <h1 class="m-0 text-3xl font-semibold tracking-tight">Chats</h1>
-      <a routerLink="/account" class="rounded-lg bg-emerald-100 px-4 py-2 font-semibold text-emerald-900">
+    <header class="mb-5 items-center justify-between gap-4 md:flex"
+      [class.flex]="!selected()" [class.hidden]="!!selected()">
+      <h1 #chatsHeading tabindex="-1" class="m-0 text-3xl font-semibold tracking-tight">Chats</h1>
+      <a routerLink="/account" class="button-secondary">
         Mi cuenta
       </a>
     </header>
 
-    <div class="grid gap-4 md:grid-cols-[20rem_minmax(0,1fr)]">
-      <aside class="grid content-start gap-4" aria-label="Conversaciones y búsqueda">
-        <section class="rounded-2xl p-4 ring-1 ring-emerald-950/10" aria-labelledby="search-title">
+    <div class="grid gap-4 md:grid-cols-[18rem_minmax(0,1fr)] lg:grid-cols-[20rem_minmax(0,1fr)]">
+      <aside class="min-w-0 self-start rounded-2xl bg-surface p-3 ring-1 ring-divider md:grid"
+        aria-label="Conversaciones y búsqueda"
+        [class.grid]="!selected()" [class.hidden]="!!selected()">
+        <section class="min-w-0 bg-accent-subtle p-3" aria-labelledby="search-title">
           <h2 id="search-title" class="mt-0 mb-3 text-base font-semibold">Buscar usuarios</h2>
           <form class="grid gap-2" (ngSubmit)="search()">
-            <label for="user-prefix" class="text-sm">Nombre de usuario</label>
+            <label for="user-prefix" class="text-sm text-muted">Nombre de usuario</label>
             <div class="flex gap-2">
               <input id="user-prefix" name="prefix" type="search" [(ngModel)]="prefix"
-                [readOnly]="searching() || !!opening()" autocomplete="off"
-                class="min-w-0 flex-1 rounded-lg px-3 py-2">
-              <button type="submit" [disabled]="!prefix.trim() || searching() || !!opening()"
-                class="rounded-lg px-3 py-2 font-semibold">Buscar</button>
+                [readOnly]="searching() || !!opening()" autocomplete="off" placeholder="Ej. ana"
+                class="w-0 min-w-0 flex-1 placeholder:text-muted">
+              <button type="submit" [disabled]="!prefix.trim() || searching() || !!opening()">Buscar</button>
             </div>
           </form>
           @if (searching()) {
-            <p role="status" class="mb-0 text-sm">Buscando usuarios…</p>
+            <p role="status" class="mt-3 mb-0 text-sm text-muted">Buscando usuarios…</p>
           }
           @if (searchError()) {
-            <p role="alert" class="mb-0 text-sm">{{ searchError() }}</p>
+            <p role="alert" class="mt-3 mb-0 rounded-lg bg-danger-soft px-3 py-2 text-sm">{{ searchError() }}</p>
           }
           @if (users(); as results) {
             @if (results.length) {
-              <ul class="mb-0 grid list-none gap-1 p-0" aria-label="Resultados de búsqueda">
+              <ul class="mt-3 mb-0 grid list-none gap-1 p-0" aria-label="Resultados de búsqueda">
                 @for (user of results; track user.id) {
-                  <li>
-                    <button type="button" [disabled]="!!opening()" (click)="openDirect(user)"
-                      class="w-full rounded-lg bg-emerald-50 px-3 py-2 text-left text-emerald-950
-                        hover:bg-emerald-100">
-                      <span class="block font-medium">{{ user.displayName }}</span>
-                      <span class="text-sm">{{ opening() === user.id ? 'Abriendo…' : '@' + user.username }}</span>
+                  @let name = user.displayName.trim() || user.username;
+                  <li class="min-w-0">
+                    <button #resultButton type="button" [disabled]="!!opening()"
+                      (click)="openDirect(user, resultButton)" class="sidebar-row search-result">
+                      <span class="sidebar-avatar" aria-hidden="true">{{ initials(name) }}</span>
+                      <span class="min-w-0 flex-1">
+                        <span class="block truncate font-semibold">{{ name }}</span>
+                        <span class="block truncate text-sm text-muted">
+                          {{ opening() === user.id ? 'Abriendo…' : '@' + user.username }}
+                        </span>
+                      </span>
                     </button>
                   </li>
                 }
               </ul>
             } @else {
-              <p role="status" class="mb-0 text-sm">No se encontraron usuarios.</p>
+              <p role="status" class="mt-3 mb-0 text-sm text-muted">No se encontraron usuarios.</p>
             }
           }
         </section>
 
-        <section class="rounded-2xl p-4 ring-1 ring-emerald-950/10" aria-labelledby="conversations-title">
-          <h2 id="conversations-title" class="mt-0 mb-3 text-base font-semibold">Conversaciones</h2>
+        <section class="mt-5 min-w-0 p-0" aria-labelledby="conversations-title">
+          <h2 id="conversations-title" class="mt-0 mb-2 px-2 text-base font-semibold">Conversaciones</h2>
           @if (loading()) {
-            <p role="status" class="text-sm">Cargando conversaciones…</p>
+            <p role="status" class="m-0 px-2 py-3 text-sm text-muted">Cargando conversaciones…</p>
           } @else if (listError()) {
-            <p role="alert" class="text-sm">No se pudieron cargar las conversaciones.</p>
-            <button type="button" class="rounded-lg px-3 py-2" (click)="loadConversations()">Reintentar</button>
+            <div class="rounded-xl bg-danger-soft p-3">
+              <p role="alert" class="mt-0 mb-2 text-sm">No se pudieron cargar las conversaciones.</p>
+              <button type="button" class="button-secondary" (click)="loadConversations()">Reintentar</button>
+            </div>
           } @else if (!conversations().length) {
-            <p class="mb-0 text-sm text-emerald-950/75">Busca un usuario para iniciar una conversación.</p>
+            <p class="m-0 rounded-xl bg-canvas p-3 text-sm text-muted">Busca un usuario para iniciar una conversación.</p>
           }
           @if (conversations().length) {
             <ul class="m-0 grid list-none gap-1 p-0" aria-labelledby="conversations-title">
               @for (conversation of conversations(); track conversation.id) {
-                <li>
-                  <button type="button" (click)="selectConversation(conversation.id)"
-                    [attr.aria-pressed]="selectedId() === conversation.id" [disabled]="!!opening()"
-                    class="w-full truncate rounded-lg bg-transparent px-3 py-2 text-left text-emerald-950
-                      hover:bg-emerald-50 aria-pressed:bg-emerald-100 aria-pressed:font-semibold">
-                    {{ conversationLabel(conversation) }}
+                @let label = conversationLabel(conversation);
+                <li class="min-w-0">
+                  <button #chatButton type="button" (click)="selectConversation(conversation.id, chatButton)"
+                    [attr.aria-pressed]="selectedId() === conversation.id" [disabled]="!!opening()" class="sidebar-row">
+                    <span class="sidebar-avatar" aria-hidden="true">{{ initials(label) }}</span>
+                    <span class="min-w-0 truncate">{{ label }}</span>
                   </button>
                 </li>
               }
@@ -91,31 +101,38 @@ interface MessageHistoryState {
         </section>
       </aside>
 
-      <section class="min-h-56 min-w-0 rounded-2xl p-5 ring-1 ring-emerald-950/10" aria-live="polite">
+      <section class="min-h-56 min-w-0 rounded-2xl p-5 ring-1 ring-divider md:block"
+        [class.hidden]="!selected()" aria-live="polite">
         @if (selected(); as conversation) {
-          <h2 class="mt-0 wrap-break-word text-xl font-semibold">{{ conversationLabel(conversation) }}</h2>
+          <header class="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h2 #conversationHeading tabindex="-1"
+              class="m-0 min-w-0 wrap-break-word text-xl font-semibold">{{ conversationLabel(conversation) }}</h2>
+            <button type="button" class="button-secondary md:hidden" (click)="backToChats()">
+              Volver a chats
+            </button>
+          </header>
           @if (history()[conversation.id]; as state) {
             @if (state.loading && !state.loaded) {
               <p role="status" class="text-sm">Cargando mensajes…</p>
             }
             @if (state.error) {
               <p role="alert" class="text-sm">No se pudieron cargar los mensajes.</p>
-              <button type="button" class="rounded-lg px-3 py-2" [disabled]="state.loading"
+              <button type="button" class="button-secondary" [disabled]="state.loading"
                 (click)="loadHistory(conversation.id, state.loaded)">Reintentar historial</button>
             } @else if (state.hasMore) {
-              <button type="button" class="rounded-lg px-3 py-2" [disabled]="state.loading"
+              <button type="button" class="button-secondary" [disabled]="state.loading"
                 (click)="loadHistory(conversation.id, true)">
                 {{ state.loading ? 'Cargando mensajes…' : 'Cargar mensajes anteriores' }}
               </button>
             }
             @if (state.loaded && !messages()[conversation.id]?.length) {
-              <p class="text-sm text-emerald-950/75">Aún no hay mensajes.</p>
+              <p class="text-sm text-muted">Aún no hay mensajes.</p>
             }
           }
           @if (messages()[conversation.id]?.length) {
             <ul aria-label="Mensajes" class="grid list-none gap-2 p-0">
               @for (message of messages()[conversation.id]; track message.id) {
-                <li class="justify-self-end max-w-full rounded-xl bg-emerald-100 px-4 py-2">
+                <li class="justify-self-end max-w-full rounded-xl bg-accent-soft px-4 py-2">
                   @if (message.senderUsername) {
                     <p class="m-0 mb-1 text-sm font-medium">{{ message.senderUsername }}</p>
                   } @else if (!message.senderId) {
@@ -129,28 +146,106 @@ interface MessageHistoryState {
           <form class="mt-5 grid gap-2" (ngSubmit)="sendMessage(conversation.id)">
             <label for="message-draft" class="text-sm font-medium">Mensaje</label>
             <textarea id="message-draft" name="message" rows="3"
-              class="resize-y rounded-lg border border-solid border-emerald-900/30 px-3 py-2 font-[inherit]
-                focus-visible:outline-2 focus-visible:outline-emerald-700"
+              class="resize-y"
               [ngModel]="drafts()[conversation.id] ?? ''"
               (ngModelChange)="updateDraft(conversation.id, $event)"
               [readOnly]="sendingId() === conversation.id"></textarea>
             @if (sendErrors()[conversation.id]) {
               <p role="alert" class="m-0 text-sm">No se pudo enviar el mensaje. Vuelve a intentarlo.</p>
             }
-            <button type="submit" class="justify-self-end rounded-lg px-4 py-2 font-semibold"
+            <button type="submit" class="justify-self-end px-4"
               [disabled]="!!sendingId() || !drafts()[conversation.id]?.trim()">
               {{ sendingId() ? 'Enviando…' : 'Enviar' }}
             </button>
           </form>
         } @else {
-          <p class="m-0 text-emerald-950/75">Selecciona una conversación para abrirla.</p>
+          <div class="grid min-h-56 place-content-center justify-items-center gap-3 text-center">
+            <span class="empty-chat-waves" aria-hidden="true"></span>
+            <p class="m-0 text-muted">Selecciona una conversación para abrirla.</p>
+          </div>
         }
       </section>
     </div>
   `,
+  styles: `
+    .sidebar-row {
+      position: relative;
+      display: flex;
+      width: 100%;
+      align-items: center;
+      gap: 0.625rem;
+      padding: 0.5rem 0.75rem;
+      background: transparent;
+      color: var(--color-ink);
+      text-align: start;
+      font-weight: 500;
+    }
+
+    .search-result {
+      background: var(--color-surface);
+    }
+
+    .sidebar-row:where(:enabled:hover) {
+      background: var(--color-accent-subtle);
+    }
+
+    .search-result:where(:enabled:hover) {
+      background: var(--color-accent-soft);
+    }
+
+    .sidebar-row[aria-pressed='true'] {
+      background: var(--color-accent-soft);
+      font-weight: 700;
+    }
+
+    .sidebar-row[aria-pressed='true']::before {
+      position: absolute;
+      inset-block: 0.75rem;
+      inset-inline-start: 0;
+      width: 0.25rem;
+      border-radius: 999px;
+      background: var(--color-accent);
+      content: '';
+    }
+
+    .sidebar-avatar {
+      display: grid;
+      flex: 0 0 2.25rem;
+      height: 2.25rem;
+      place-items: center;
+      border-radius: 50%;
+      background: var(--color-accent-soft);
+      color: var(--color-accent-hover);
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+
+    .sidebar-row[aria-pressed='true'] .sidebar-avatar {
+      background: var(--color-accent);
+      color: var(--color-surface);
+    }
+
+    .empty-chat-waves {
+      width: 6rem;
+      aspect-ratio: 1;
+      background: radial-gradient(
+        circle closest-side,
+        var(--color-accent) 0 16%,
+        transparent 18% 36%,
+        var(--color-accent-soft) 38% 52%,
+        transparent 54% 72%,
+        var(--color-accent-subtle) 74% 94%,
+        transparent 96%
+      );
+    }
+  `,
 })
 export class ChatPage {
   private readonly api = inject(ChatApi);
+  private readonly injector = inject(Injector);
+  private readonly chatsHeading = viewChild.required<ElementRef<HTMLHeadingElement>>('chatsHeading');
+  private readonly conversationHeading = viewChild<ElementRef<HTMLHeadingElement>>('conversationHeading');
+  private conversationTrigger: HTMLButtonElement | null = null;
   protected prefix = '';
   protected readonly conversations = signal<Conversation[]>([]);
   protected readonly selectedId = signal<string | null>(null);
@@ -208,9 +303,10 @@ export class ChatPage {
     }
   }
 
-  protected async openDirect(user: User) {
+  protected async openDirect(user: User, trigger: HTMLButtonElement) {
     if (this.opening()) return;
 
+    const selection = this.selectedId();
     this.opening.set(user.id);
     this.searchError.set('');
     try {
@@ -220,7 +316,7 @@ export class ChatPage {
           ? current.map((item) => item.id === conversation.id ? conversation : item)
           : [conversation, ...current],
       );
-      this.selectConversation(conversation.id);
+      if (this.selectedId() === selection) this.selectConversation(conversation.id, trigger);
     } catch {
       this.searchError.set('No se pudo abrir la conversación. Vuelve a intentarlo.');
     } finally {
@@ -228,9 +324,28 @@ export class ChatPage {
     }
   }
 
-  protected selectConversation(conversationId: string) {
+  protected selectConversation(conversationId: string, trigger: HTMLButtonElement) {
+    this.conversationTrigger = trigger;
     this.selectedId.set(conversationId);
     if (!this.history()[conversationId]?.loaded) void this.loadHistory(conversationId);
+
+    afterNextRender(() => {
+      if (this.selectedId() === conversationId) {
+        this.conversationHeading()?.nativeElement.focus();
+      }
+    }, { injector: this.injector });
+  }
+
+  protected backToChats() {
+    const trigger = this.conversationTrigger;
+    this.conversationTrigger = null;
+    this.selectedId.set(null);
+
+    afterNextRender(() => {
+      if (this.selectedId() !== null) return;
+      const target = trigger?.isConnected && !trigger.disabled ? trigger : this.chatsHeading().nativeElement;
+      target.focus();
+    }, { injector: this.injector });
   }
 
   protected async loadHistory(conversationId: string, older = false) {
@@ -270,6 +385,13 @@ export class ChatPage {
         [conversationId]: { ...previous, loading: false, error: true },
       }));
     }
+  }
+
+  protected initials(label: string) {
+    const words = label.trim().normalize('NFC').split(/\s+/u);
+    const firstInitial = Array.from(words[0])[0] ?? '';
+    const lastInitial = words.length > 1 ? Array.from(words[words.length - 1])[0] : '';
+    return (firstInitial + lastInitial).toLocaleUpperCase('es') || '?';
   }
 
   protected conversationLabel(conversation: Conversation) {

@@ -90,24 +90,32 @@ describe('Chat routes', () => {
   });
 
   it.each([
-    { label: 'Ana', item: conversation },
+    { label: 'Ana', initials: 'A', item: conversation },
+    {
+      label: 'Ángela María Núñez',
+      initials: 'ÁN',
+      item: { ...conversation, otherParticipant: { ...user, displayName: 'Ángela María Núñez' } },
+    },
     {
       label: 'ana',
+      initials: 'A',
       item: { ...conversation, otherParticipant: { ...user, displayName: '   ' } },
     },
     {
       label: 'Equipo',
+      initials: 'E',
       item: { ...conversation, type: 'GROUP' as const, name: 'Equipo', otherParticipant: null },
     },
-    { label: 'Chat direct-1', item: { ...conversation, otherParticipant: null } },
-  ])('shows "$label" from the initial conversation response', async ({ label, item }) => {
+    { label: 'Chat direct-1', initials: 'CD', item: { ...conversation, otherParticipant: null } },
+  ])('shows "$label" with decorative initials from the initial conversation response', async ({ label, initials, item }) => {
     await restoreSession();
     const harness = await RouterTestingHarness.create('/chat');
     requests.expectOne('/api/conversations').flush([item]);
     const page = await render(harness);
     const button = page.querySelector<HTMLButtonElement>('ul[aria-labelledby="conversations-title"] button')!;
 
-    expect(button.textContent?.trim()).toBe(label);
+    expect(button.querySelector('span:not([aria-hidden])')?.textContent).toBe(label);
+    expect(button.querySelector('[aria-hidden="true"]')?.textContent).toBe(initials);
     button.click();
     flushEmptyHistory(conversation.id);
     await render(harness);
@@ -128,7 +136,7 @@ describe('Chat routes', () => {
     requests.expectOne('/api/conversations').flush([conversation]);
     const page = await render(harness);
 
-    expect(page.querySelector('ul[aria-labelledby="conversations-title"] button')?.textContent?.trim())
+    expect(page.querySelector('ul[aria-labelledby="conversations-title"] button span:not([aria-hidden])')?.textContent)
       .toBe('Ana');
   });
 
@@ -148,6 +156,9 @@ describe('Chat routes', () => {
     expect(page.textContent).toContain('Buscando usuarios');
     lookup.flush([user]);
     page = await render(harness);
+    const result = page.querySelector<HTMLButtonElement>('ul[aria-label="Resultados de búsqueda"] button')!;
+    expect(result.querySelector('[aria-hidden="true"]')?.textContent).toBe('A');
+    expect(result.textContent).toContain('@ana');
 
     for (let attempt = 0; attempt < 2; attempt++) {
       page.querySelector<HTMLButtonElement>('ul[aria-label="Resultados de búsqueda"] button')!.click();
@@ -183,22 +194,35 @@ describe('Chat routes', () => {
     expect(page.querySelector('section[aria-live] h2')?.textContent).toBe('Ana');
   });
 
-  it('shows listing and search errors and distinguishes empty search results', async () => {
+  it('shows loading and errors, retries the conversation list, and distinguishes empty search results', async () => {
     await restoreSession();
     const harness = await RouterTestingHarness.create('/chat');
     requests.expectOne('/api/conversations').flush(null, { status: 500, statusText: 'Server error' });
-    let page = await render(harness);
-    expect(page.querySelector('[role="alert"]')?.textContent).toContain('No se pudieron cargar');
+    const page = await render(harness);
+    const conversationsPanel = page.querySelector('section[aria-labelledby="conversations-title"]')!;
+    const searchPanel = page.querySelector('section[aria-labelledby="search-title"]')!;
+    expect(conversationsPanel.querySelector('[role="alert"]')?.textContent).toContain('No se pudieron cargar');
+    conversationsPanel.querySelector<HTMLButtonElement>('button')!.click();
+    await render(harness);
+    expect(conversationsPanel.querySelector('[role="status"]')?.textContent).toBe('Cargando conversaciones…');
+    requests.expectOne('/api/conversations').flush([]);
+    await render(harness);
+    expect(conversationsPanel.textContent).toContain('Busca un usuario para iniciar');
+    expect(conversationsPanel.querySelector('[role="alert"]')).toBeNull();
 
     const failedSearch = await search(harness, 'ana');
     failedSearch.flush(null, { status: 500, statusText: 'Server error' });
-    page = await render(harness);
-    expect(page.textContent).toContain('No se pudo buscar usuarios');
+    await render(harness);
+    expect(searchPanel.querySelector('[role="alert"]')?.textContent).toContain('No se pudo buscar usuarios');
 
     const emptySearch = await search(harness, 'nadie');
+    await render(harness);
+    expect(searchPanel.querySelector('[role="status"]')?.textContent).toBe('Buscando usuarios…');
+    expect(searchPanel.querySelector('[role="alert"]')).toBeNull();
     emptySearch.flush([]);
-    page = await render(harness);
-    expect(page.textContent).toContain('No se encontraron usuarios');
+    await render(harness);
+    expect(searchPanel.querySelector('[role="status"]')?.textContent).toBe('No se encontraron usuarios.');
+    expect(searchPanel.querySelector('ul')).toBeNull();
   });
 
   async function openComposer() {
@@ -270,6 +294,80 @@ describe('Chat routes', () => {
   function historyAction(page: HTMLElement) {
     return page.querySelector<HTMLButtonElement>('section[aria-live] > button')!;
   }
+
+  function backToChats(page: HTMLElement) {
+    page.querySelector<HTMLButtonElement>('section[aria-live] header button')!.click();
+  }
+
+  it('returns to the conversation list and restores the draft after a late history response', async () => {
+    const { harness, page, chats, initial } = await openChatWithPendingHistory();
+    const list = page.querySelector('aside')!;
+    const panel = page.querySelector('section[aria-live]')!;
+    expect(list.classList.contains('hidden')).toBe(true);
+    expect(panel.classList.contains('hidden')).toBe(false);
+    expect(document.activeElement).toBe(panel.querySelector('h2'));
+
+    enterDraft(page, 'Borrador sin enviar');
+    backToChats(page);
+    await render(harness);
+    expect(list.classList.contains('hidden')).toBe(false);
+    expect(panel.classList.contains('hidden')).toBe(true);
+    expect(chats[0].getAttribute('aria-pressed')).toBe('false');
+    expect(document.activeElement).toBe(chats[0]);
+
+    initial.flush({ items: [historyMessage(3)], hasMore: false, nextBefore: null });
+    await render(harness);
+    expect(page.querySelector('#message-draft')).toBeNull();
+    expect(document.activeElement).toBe(chats[0]);
+
+    chats[0].click();
+    await render(harness);
+    expect(draftField(page).value).toBe('Borrador sin enviar');
+    expect(messageContents(page)).toEqual(['Mensaje 3']);
+    requests.expectNone((request) => request.method === 'GET' && request.url === messagesUrl);
+  });
+
+  it.each([true, false])('restores focus when returning from a search result still present=%s', async (stillPresent) => {
+    await restoreSession();
+    const harness = await RouterTestingHarness.create('/chat');
+    requests.expectOne('/api/conversations').flush([]);
+    (await search(harness, 'ana')).flush([user]);
+    const page = await render(harness);
+    const result = page.querySelector<HTMLButtonElement>('ul[aria-label="Resultados de búsqueda"] button')!;
+    result.click();
+    requests.expectOne('/api/conversations/direct').flush(conversation);
+    await render(harness);
+    flushEmptyHistory(conversation.id);
+    await render(harness);
+    expect(document.activeElement).toBe(page.querySelector('section[aria-live] h2'));
+
+    if (!stillPresent) {
+      (await search(harness, 'nadie')).flush([]);
+      await render(harness);
+    }
+
+    backToChats(page);
+    await render(harness);
+    expect(document.activeElement).toBe(stillPresent ? result : page.querySelector('h1'));
+  });
+
+  it('keeps the list visible when a direct conversation finishes opening after going back', async () => {
+    const { harness, page } = await openComposer();
+    const otherUser = { id: 'user-4', username: 'lucia', displayName: 'Lucía' };
+    (await search(harness, 'lucia')).flush([otherUser]);
+    await render(harness);
+    page.querySelector<HTMLButtonElement>('ul[aria-label="Resultados de búsqueda"] button')!.click();
+    const opening = requests.expectOne('/api/conversations/direct');
+
+    backToChats(page);
+    await render(harness);
+    opening.flush({ ...conversation, id: 'direct-3', otherParticipant: otherUser });
+    await render(harness);
+    expect(page.querySelector('aside')?.textContent).toContain('Lucía');
+    expect(page.querySelector('#message-draft')).toBeNull();
+    expect(document.activeElement).toBe(page.querySelector('h1'));
+    requests.expectNone((request) => request.url === '/api/conversations/direct-3/messages');
+  });
 
   it('loads older pages with the server cursor and preserves messages when retrying', async () => {
     const { harness, page, chats, initial } = await openChatWithPendingHistory();

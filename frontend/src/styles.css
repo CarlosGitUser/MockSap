@@ -2,16 +2,103 @@
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 
+@theme {
+  --color-canvas: #f5f4fb;
+  --color-surface: #ffffff;
+  --color-ink: #17172e;
+  --color-muted: #53536c;
+  --color-accent: #5145cd;
+  --color-accent-hover: #4235b1;
+  --color-accent-soft: #eae6ff;
+  --color-accent-subtle: #f1eeff;
+  --color-divider: #dddaed;
+  --color-control-border: #7a7897;
+  --color-danger: #a12645;
+  --color-danger-soft: #fff1f4;
+}
+
 @layer base {
-  body { margin: 0; background: #f2f5f4; color: #163029; font: 16px system-ui, sans-serif; }
-  .brand { color: #29604e; font-weight: 700; }
-  section { padding: 1.5rem; border-radius: 1rem; background: white; }
-  form, label { display: grid; gap: .5rem; }
+  body {
+    margin: 0;
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font: 1rem/1.5 system-ui, sans-serif;
+  }
+
+  .brand {
+    color: var(--color-accent);
+    font-weight: 700;
+  }
+
+  section {
+    padding: 1.5rem;
+    border-radius: 1rem;
+    background: var(--color-surface);
+  }
+
+  form, label { display: grid; gap: 0.5rem; }
   form { gap: 1rem; }
-  input, button { padding: .65rem; border-radius: .4rem; font: inherit; }
-  input { border: 1px solid #839a92; }
-  button { border: 0; background: #185a47; color: white; cursor: pointer; }
-  button.secondary { margin: .75rem .5rem .75rem 0; background: #e1ede7; color: #163029; }
-  button:disabled { opacity: .6; cursor: default; }
-  [role=alert] { color: #9c2828; }
+
+  :is(input, textarea, button) {
+    box-sizing: border-box;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.75rem;
+    font: inherit;
+  }
+
+  :is(input, textarea) {
+    border: 1px solid var(--color-control-border);
+    background: var(--color-surface);
+    color: var(--color-ink);
+  }
+
+  :is(input, textarea)[aria-invalid="true"] {
+    border-color: var(--color-danger);
+  }
+
+  button {
+    border: 0;
+    background: var(--color-accent);
+    color: var(--color-surface);
+    cursor: pointer;
+    font-weight: 600;
+  }
+
+  button:enabled:hover {
+    background: var(--color-accent-hover);
+  }
+
+  button:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+
+  :is(a, button, input, textarea):focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  [role="alert"] { color: var(--color-danger); }
+}
+
+@layer components {
+  .button-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.75rem;
+    background: var(--color-accent-soft);
+    color: var(--color-accent-hover);
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .button-secondary:not(:disabled):hover {
+    background: var(--color-accent-hover);
+    color: var(--color-surface);
+  }
 }
