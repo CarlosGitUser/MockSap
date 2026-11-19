@@ -334,7 +334,7 @@ describe('Chat routes', () => {
   });
 
   function historyAction(page: HTMLElement) {
-    return page.querySelector<HTMLButtonElement>('section[aria-live] > button')!;
+    return page.querySelector<HTMLButtonElement>('[aria-label="Historial de mensajes"] > button')!;
   }
 
   function backToChats(page: HTMLElement) {
@@ -452,15 +452,49 @@ describe('Chat routes', () => {
     expect(historyAction(page)).toBeNull();
   });
 
+  it('keeps the visible message at the same offset when an earlier page arrives', async () => {
+    const { harness, page, initial } = await openChatWithPendingHistory();
+    const viewport = page.querySelector<HTMLElement>('[aria-label="Historial de mensajes"]')!;
+    expect(viewport.contains(draftField(page))).toBe(false);
+    expect(viewport.tabIndex).toBe(0);
+    vi.spyOn(viewport, 'scrollHeight', 'get').mockReturnValue(300);
+
+    initial.flush({ items: [historyMessage(3), historyMessage(2)], hasMore: true, nextBefore: 'message-2' });
+    await render(harness);
+    expect(viewport.scrollTop).toBe(300);
+
+    const anchor = viewport.querySelector('.message-bubble')!;
+    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 300, 200));
+    vi.spyOn(anchor, 'getBoundingClientRect').mockImplementation(() => {
+      const precedingHeight = anchor.previousElementSibling ? 80 : 0;
+      return new DOMRect(0, 130 + precedingHeight - viewport.scrollTop, 180, 70);
+    });
+
+    viewport.scrollTop = 0;
+    historyAction(page).click();
+    const older = requests.expectOne(`${messagesUrl}?limit=30&before=message-2`);
+    viewport.scrollTop = 35;
+    const offset = anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    older.flush({ items: [historyMessage(1)], hasMore: false, nextBefore: null });
+    await render(harness);
+
+    expect(messageContents(page)).toEqual(['Mensaje 1', 'Mensaje 2', 'Mensaje 3']);
+    expect(anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top).toBe(offset);
+    expect(viewport.scrollTop).toBe(115);
+  });
+
   it('keeps late history responses in their original conversation and reuses loaded pages', async () => {
     const { harness, page, chats, initial } = await openChatWithPendingHistory();
     chats[1].click();
     requests.expectOne({ method: 'GET', url: '/api/conversations/direct-2/messages?limit=30' })
       .flush({ items: [historyMessage(10)], hasMore: false, nextBefore: null });
     await render(harness);
+    const viewport = page.querySelector<HTMLElement>('[aria-label="Historial de mensajes"]')!;
+    viewport.scrollTop = 25;
     initial.flush({ items: [historyMessage(3)], hasMore: false, nextBefore: null });
     await render(harness);
     expect(messageContents(page)).toEqual(['Mensaje 10']);
+    expect(viewport.scrollTop).toBe(25);
 
     chats[0].click();
     await render(harness);

@@ -26,7 +26,7 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
   selector: 'app-chat-page',
   imports: [FormsModule, RouterLink],
   template: `
-    <header class="mb-5 items-center justify-between gap-4 md:flex"
+    <header class="mb-3 shrink-0 items-center justify-between gap-4 md:flex"
       [class.flex]="!selected()" [class.hidden]="!!selected()">
       <h1 #chatsHeading tabindex="-1" class="m-0 text-3xl font-semibold tracking-tight">Chats</h1>
       <a routerLink="/account" class="button-secondary">
@@ -34,8 +34,10 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
       </a>
     </header>
 
-    <div class="grid gap-4 md:grid-cols-[18rem_minmax(0,1fr)] lg:grid-cols-[20rem_minmax(0,1fr)]">
-      <aside class="min-w-0 self-start rounded-2xl bg-surface p-3 ring-1 ring-divider md:grid"
+    <div class="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-4
+      md:grid-cols-[18rem_minmax(0,1fr)] lg:grid-cols-[20rem_minmax(0,1fr)]">
+      <aside class="box-border max-h-full min-w-0 content-start self-start overflow-auto overscroll-contain
+        rounded-2xl bg-surface p-3 ring-1 ring-divider md:grid"
         aria-label="Conversaciones y búsqueda"
         [class.grid]="!selected()" [class.hidden]="!!selected()">
         <section class="min-w-0 bg-accent-subtle p-3" aria-labelledby="search-title">
@@ -109,11 +111,11 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
         </section>
       </aside>
 
-      <section class="min-h-56 min-w-0 rounded-2xl p-5 ring-1 ring-divider md:block"
-        [class.hidden]="!selected()" aria-live="polite">
+      <section class="min-h-0 min-w-0 flex-col rounded-2xl p-3 ring-1 ring-divider sm:p-5 md:flex"
+        [class.hidden]="!selected()" [class.flex]="!!selected()" aria-live="polite">
         @if (selected(); as conversation) {
           @let label = conversationLabel(conversation);
-          <header class="conversation-header mb-4 flex flex-wrap items-center justify-between gap-3 pb-4">
+          <header class="conversation-header mb-2 flex shrink-0 flex-wrap items-center justify-between gap-3 pb-3">
             <div class="flex min-w-0 flex-auto items-center gap-3">
               <span class="chat-avatar conversation-avatar" aria-hidden="true">{{ initials(label) }}</span>
               <div class="min-w-0">
@@ -126,57 +128,61 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
               Volver a chats
             </button>
           </header>
-          @if (history()[conversation.id]; as state) {
-            @if (state.loading && !state.loaded) {
-              <p role="status" class="text-sm">Cargando mensajes…</p>
-            }
-            @if (state.error) {
-              <p role="alert" class="text-sm">No se pudieron cargar los mensajes.</p>
-              <button type="button" class="button-secondary" [disabled]="state.loading"
-                (click)="loadHistory(conversation.id, state.loaded)">Reintentar historial</button>
-            } @else if (state.hasMore) {
-              <button type="button" class="button-secondary" [disabled]="state.loading"
-                (click)="loadHistory(conversation.id, true)">
-                {{ state.loading ? 'Cargando mensajes…' : 'Cargar mensajes anteriores' }}
-              </button>
-            }
-            @if (state.loaded && !messages()[conversation.id]?.length) {
-              <p class="text-sm text-muted">Aún no hay mensajes.</p>
-            }
-          }
-          @if (messages()[conversation.id]?.length) {
-            <ul aria-label="Mensajes" class="grid list-none grid-cols-[minmax(0,1fr)] gap-3 p-0">
-              @for (message of messages()[conversation.id]; track message.id) {
-                @let kind = messageKind(message);
-                <li class="message-bubble" [attr.data-kind]="kind">
-                  <p class="message-author m-0 mb-1 text-xs font-semibold">{{ messageAuthor(message, kind) }}</p>
-                  <p class="message-content m-0 whitespace-pre-wrap">{{ message.content }}</p>
-                  @if (messageTime(message.createdAt); as time) {
-                    <time class="message-time mt-1 block text-xs text-muted" [attr.datetime]="message.createdAt">
-                      {{ time }}
-                    </time>
-                  }
-                </li>
+          <div #historyViewport class="chat-history min-h-0 flex-1 overflow-y-auto px-1 py-1"
+            role="region" aria-label="Historial de mensajes" tabindex="0">
+            @if (history()[conversation.id]; as state) {
+              @if (state.loading && !state.loaded) {
+                <p role="status" class="text-sm">Cargando mensajes…</p>
               }
-            </ul>
-          }
-          <form class="mt-5 grid gap-2" (ngSubmit)="sendMessage(conversation.id)">
+              @if (state.error) {
+                <p role="alert" class="text-sm">No se pudieron cargar los mensajes.</p>
+                <button type="button" class="button-secondary" [disabled]="state.loading"
+                  (click)="loadHistory(conversation.id, state.loaded)">Reintentar historial</button>
+              } @else if (state.hasMore) {
+                <button type="button" class="button-secondary" [disabled]="state.loading"
+                  (click)="loadHistory(conversation.id, true)">
+                  {{ state.loading ? 'Cargando mensajes…' : 'Cargar mensajes anteriores' }}
+                </button>
+              }
+              @if (state.loaded && !messages()[conversation.id]?.length) {
+                <p class="text-sm text-muted">Aún no hay mensajes.</p>
+              }
+            }
+            @if (messages()[conversation.id]?.length) {
+              <ul aria-label="Mensajes" class="grid list-none grid-cols-[minmax(0,1fr)] gap-3 p-0">
+                @for (message of messages()[conversation.id]; track message.id) {
+                  @let kind = messageKind(message);
+                  <li class="message-bubble" [attr.data-kind]="kind">
+                    <p class="message-author m-0 mb-1 text-xs font-semibold">{{ messageAuthor(message, kind) }}</p>
+                    <p class="message-content m-0 whitespace-pre-wrap">{{ message.content }}</p>
+                    @if (messageTime(message.createdAt); as time) {
+                      <time class="message-time mt-1 block text-xs text-muted" [attr.datetime]="message.createdAt">
+                        {{ time }}
+                      </time>
+                    }
+                  </li>
+                }
+              </ul>
+            }
+          </div>
+          <form class="chat-composer mt-2 grid shrink-0 gap-2 pt-2" (ngSubmit)="sendMessage(conversation.id)">
             <label for="message-draft" class="text-sm font-medium">Mensaje</label>
-            <textarea id="message-draft" name="message" rows="3"
-              class="resize-y"
-              [ngModel]="drafts()[conversation.id] ?? ''"
-              (ngModelChange)="updateDraft(conversation.id, $event)"
-              [readOnly]="sendingId() === conversation.id"></textarea>
+            <div class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
+              <textarea id="message-draft" name="message" rows="2"
+                class="min-w-0 resize-y"
+                [ngModel]="drafts()[conversation.id] ?? ''"
+                (ngModelChange)="updateDraft(conversation.id, $event)"
+                [readOnly]="sendingId() === conversation.id"></textarea>
+              <button type="submit" class="px-4" [disabled]="!!sendingId() || !drafts()[conversation.id]?.trim()">
+                {{ sendingId() ? 'Enviando…' : 'Enviar' }}
+              </button>
+            </div>
             @if (sendErrors()[conversation.id]) {
               <p role="alert" class="m-0 text-sm">No se pudo enviar el mensaje. Vuelve a intentarlo.</p>
             }
-            <button type="submit" class="justify-self-end px-4"
-              [disabled]="!!sendingId() || !drafts()[conversation.id]?.trim()">
-              {{ sendingId() ? 'Enviando…' : 'Enviar' }}
-            </button>
           </form>
         } @else {
-          <div class="grid min-h-56 place-content-center justify-items-center gap-3 text-center">
+          <div class="grid min-h-0 flex-1 place-content-center justify-items-center gap-3 text-center">
             <span class="empty-chat-waves" aria-hidden="true"></span>
             <p class="m-0 text-muted">Selecciona una conversación para abrirla.</p>
           </div>
@@ -185,6 +191,31 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
     </div>
   `,
   styles: `
+    :host {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .chat-history {
+      overflow-anchor: none;
+      overscroll-behavior-y: contain;
+    }
+
+    .chat-history:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+
+    .chat-composer {
+      border-top: 1px solid var(--color-divider);
+    }
+
+    .chat-composer textarea {
+      max-height: clamp(2.75rem, 20dvh, 10rem);
+    }
+
     .sidebar-row {
       position: relative;
       display: flex;
@@ -325,6 +356,7 @@ export class ChatPage {
   private readonly injector = inject(Injector);
   private readonly chatsHeading = viewChild.required<ElementRef<HTMLHeadingElement>>('chatsHeading');
   private readonly conversationHeading = viewChild<ElementRef<HTMLHeadingElement>>('conversationHeading');
+  private readonly historyViewport = viewChild<ElementRef<HTMLDivElement>>('historyViewport');
   private conversationTrigger: HTMLButtonElement | null = null;
   protected prefix = '';
   protected readonly conversations = signal<Conversation[]>([]);
@@ -405,13 +437,18 @@ export class ChatPage {
   }
 
   protected selectConversation(conversationId: string, trigger: HTMLButtonElement) {
+    const changed = this.selectedId() !== conversationId;
     this.conversationTrigger = trigger;
     this.selectedId.set(conversationId);
-    if (!this.history()[conversationId]?.loaded) void this.loadHistory(conversationId);
+    if (!this.history()[conversationId]?.loaded) {
+      void this.loadHistory(conversationId);
+    } else if (changed) {
+      this.scrollHistoryToEnd(conversationId);
+    }
 
     afterNextRender(() => {
       if (this.selectedId() === conversationId) {
-        this.conversationHeading()?.nativeElement.focus();
+        this.conversationHeading()?.nativeElement.focus({ preventScroll: true });
       }
     }, { injector: this.injector });
   }
@@ -434,6 +471,7 @@ export class ChatPage {
     };
     if (previous.loading || (older && (!previous.hasMore || !previous.nextBefore))) return;
 
+    if (older && previous.error) this.preserveHistoryPosition(conversationId);
     this.history.update((current) => ({
       ...current,
       [conversationId]: { ...previous, loading: true, error: false },
@@ -444,6 +482,7 @@ export class ChatPage {
         conversationId,
         older ? previous.nextBefore! : undefined,
       ));
+      if (older) this.preserveHistoryPosition(conversationId);
       this.messages.update((current) => {
         const existing = current[conversationId] ?? [];
         const byId = new Map([...page.items].reverse().map((message) => [message.id, message]));
@@ -459,12 +498,46 @@ export class ChatPage {
           hasMore: page.hasMore, nextBefore: page.nextBefore,
         },
       }));
+      if (!older) this.scrollHistoryToEnd(conversationId);
     } catch {
+      if (older) this.preserveHistoryPosition(conversationId);
       this.history.update((current) => ({
         ...current,
         [conversationId]: { ...previous, loading: false, error: true },
       }));
     }
+  }
+
+  private activeHistoryViewport(conversationId: string) {
+    return this.selectedId() === conversationId ? this.historyViewport()?.nativeElement : undefined;
+  }
+
+  private preserveHistoryPosition(conversationId: string) {
+    const viewport = this.activeHistoryViewport(conversationId);
+    if (!viewport) return;
+
+    const { top, bottom } = viewport.getBoundingClientRect();
+    const anchor = [...viewport.querySelectorAll('.message-bubble')].find((message) => {
+      const rect = message.getBoundingClientRect();
+      return rect.bottom > top && rect.top < bottom;
+    });
+    if (!anchor) return;
+
+    const offset = anchor.getBoundingClientRect().top - top;
+    afterNextRender(() => {
+      if (this.activeHistoryViewport(conversationId) !== viewport || !viewport.contains(anchor)) return;
+      const newOffset = anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      viewport.scrollTop += newOffset - offset;
+    }, { injector: this.injector });
+  }
+
+  private scrollHistoryToEnd(conversationId: string, previousScrollTop?: number) {
+    afterNextRender(() => {
+      const viewport = this.activeHistoryViewport(conversationId);
+      if (viewport && (previousScrollTop === undefined || viewport.scrollTop === previousScrollTop)) {
+        viewport.scrollTop = viewport.scrollHeight;
+      }
+    }, { injector: this.injector });
   }
 
   protected initials(label: string) {
@@ -517,6 +590,11 @@ export class ChatPage {
     this.sendErrors.update((current) => ({ ...current, [conversationId]: false }));
     try {
       const message = await firstValueFrom(this.api.sendMessage(conversationId, draft));
+      const viewport = this.activeHistoryViewport(conversationId);
+      if (viewport && !this.history()[conversationId]?.loading &&
+          viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) {
+        this.scrollHistoryToEnd(conversationId, viewport.scrollTop);
+      }
       this.messages.update((current) => {
         const byId = new Map((current[conversationId] ?? []).map((item) => [item.id, item]));
         byId.set(message.id, { ...byId.get(message.id), ...message });

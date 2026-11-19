@@ -10,6 +10,7 @@ Dar a MockSap una identidad índigo y lavanda adecuada para portafolio. Hacer qu
 
 - frontend/src/styles.css — paleta semántica, tipografía y estilos compartidos de controles
 - frontend/src/app/app.ts — contenedor de rutas y marca MockSap
+- frontend/src/index.html — ajustar la ventana de diseño al abrir el teclado virtual en navegadores compatibles
 - frontend/src/app/features/chat/chat-page.ts — lista, navegación adaptable, historial y editor
 - frontend/src/app/features/chat/chat-page.spec.ts — navegación de panel y presentación de autoría
 - frontend/src/app/core/auth/auth.ts — identificador de sesión derivado del token para uso visual
@@ -24,7 +25,7 @@ Dar a MockSap una identidad índigo y lavanda adecuada para portafolio. Hacer qu
 - [x] 4. Rediseñar la lista lateral con avatares de iniciales decorativos, selección visible y la búsqueda de usuarios claramente identificada. Conservar los estados de carga, error, reintento y ausencia de resultados — done when: `npm.cmd --prefix frontend test -- --watch=false --include=src/app/features/chat/chat-page.spec.ts`
 - [x] 5. Exponer el identificador visual del usuario en `AuthService` a partir del `sub` UUID del access token. Cubrir inicio, restauración, cierre y un token inválido — done when: `npm.cmd --prefix frontend test -- --watch=false --include=src/app/core/auth/auth.spec.ts`
 - [x] 6. Rediseñar la cabecera y las burbujas del chat activo. Identificar mensajes propios, recibidos, de sistema y de autoría desconocida. Cubrir con la suite la presentación de los cuatro casos y la hora del mensaje — done when: `npm.cmd --prefix frontend test -- --watch=false --include=src/app/features/chat/chat-page.spec.ts`
-- [ ] 7. Dar al historial un área desplazable con el editor siempre accesible dentro del panel. Conservar la posición de lectura al cargar una página anterior del mismo chat. Mantener envío, borrador, carga de historial y reintentos — done when: `npm.cmd --prefix frontend test -- --watch=false --include=src/app/features/chat/chat-page.spec.ts`
+- [x] 7. Dar al historial un área desplazable con el editor siempre accesible dentro del panel. Conservar la posición de lectura al cargar una página anterior del mismo chat. Mantener envío, borrador, carga de historial y reintentos — done when: `npm.cmd --prefix frontend test -- --watch=false --include=src/app/features/chat/chat-page.spec.ts`
 - [ ] 8. Extender la identidad visual a `/login` y `/account` con los mismos campos, acciones y estilos de estado. Verificar validación de formularios, registro y acceso a la cuenta con las suites existentes — done when: `npm.cmd --prefix frontend test -- --watch=false --include=src/app/features/auth/auth-pages.spec.ts --include=src/app/features/chat/chat-page.spec.ts`
 - [ ] 9. Full verification — done when: `npm.cmd --prefix frontend test -- --watch=false; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm.cmd --prefix frontend run build`
 
@@ -56,3 +57,4 @@ reviewed: 2026-11-19
 - El paso 4 pasó las 23 pruebas de chat y el build de producción. En Brave con datos ficticios, verifiqué las iniciales con acentos, la selección activa, el reintento de la lista y los estados de carga, error y búsqueda vacía. A 320 px, los nombres largos se truncaron sin desbordamiento horizontal.
 - El paso 5 pasó las 11 pruebas de autenticación y el build de producción. `AuthService.currentUserId` sigue al access token vigente y devuelve `null` cuando el token falta, su contenido es ilegible o el `sub` carece de un UUID válido.
 - El paso 6 pasó las 25 pruebas de chat y el build de producción. En Brave con datos ficticios, comprobé los cuatro tipos de burbuja, la conversión de la hora UTC a la hora local en formato de 24 horas y el ajuste de texto largo a un ancho de ventana de 320 px.
+- El paso 7 pasó las 26 pruebas de chat y el build de producción. En Brave, cargué tres páginas ficticias de 30, 30 y 12 mensajes. La posición del mensaje de referencia varió menos de un píxel al cargar páginas anteriores, incluso al desaparecer el botón de paginación. El editor quedó visible a 1440 × 900 y 320 × 420 px. El envío desde el final mostró el mensaje confirmado y limpió el borrador.
