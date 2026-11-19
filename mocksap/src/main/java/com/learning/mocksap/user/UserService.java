@@ -31,7 +31,7 @@ public class UserService {
 
     @Transactional
     public UserDto register(@Valid RegisterUserRequest request) {
-        String username = request.username().toLowerCase(Locale.ROOT);
+        String username = request.username().toLowerCase(Locale.ROOT).trim();
 
         if(userRepository.existsByUsernameIgnoreCase(username)){
             throw new UserAlreadyExistsException(
