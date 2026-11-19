@@ -1,5 +1,5 @@
 import { HttpClient, HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
-import { Injectable, inject, signal } from '@angular/core';
+import { computed, Injectable, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 import { Observable, catchError, finalize, firstValueFrom, map, shareReplay, switchMap, tap, throwError } from 'rxjs';
 
@@ -13,11 +13,32 @@ interface TokenResponse {
   accessToken: string;
 }
 
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+
+function readAccessTokenUserId(token: string | null): string | null {
+  const payload = token?.match(/^[A-Za-z0-9_-]+\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+$/u)?.[1];
+  if (!payload) return null;
+
+  try {
+    const base64 = payload.replaceAll('-', '+').replaceAll('_', '/');
+    const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+    const claims: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (!claims || typeof claims !== 'object' || !('sub' in claims)) return null;
+
+    const subject = claims.sub;
+    return typeof subject === 'string' && uuidPattern.test(subject) ? subject.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private readonly http = inject(HttpClient);
   private readonly token = signal<string | null>(null);
   readonly accessToken = this.token.asReadonly();
+  /** User ID from the current access token for message presentation. */
+  readonly currentUserId = computed(() => readAccessTokenUserId(this.accessToken()));
   private pendingRefresh?: Observable<string>;
   private endingSession = false;
 
