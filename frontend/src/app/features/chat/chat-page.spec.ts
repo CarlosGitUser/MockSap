@@ -9,6 +9,9 @@ import type { Conversation } from '../../core/chat/chat-api';
 import { ChatPage } from './chat-page';
 
 const user = { id: 'user-1', username: 'ana', displayName: 'Ana' };
+const currentUserId = '4db3cbf1-bcfe-448a-9e07-b6fc2333064e';
+const tokenPayload = btoa(JSON.stringify({ sub: currentUserId })).replace(/=+$/u, '');
+const currentUserToken = `eyJhbGciOiJIUzI1NiJ9.${tokenPayload}.c2ln`;
 const conversation: Conversation = {
   id: 'direct-1',
   type: 'DIRECT',
@@ -36,11 +39,11 @@ describe('Chat routes', () => {
 
   afterEach(() => requests.verify());
 
-  async function restoreSession() {
+  async function restoreSession(accessToken = 'restored-token') {
     const restore = TestBed.inject(AuthService).restoreSession();
     const refresh = requests.expectOne('/api/auth/refresh');
     expect(refresh.request.withCredentials).toBe(true);
-    refresh.flush({ accessToken: 'restored-token' });
+    refresh.flush({ accessToken });
     await restore;
   }
 
@@ -119,7 +122,10 @@ describe('Chat routes', () => {
     button.click();
     flushEmptyHistory(conversation.id);
     await render(harness);
-    expect(page.querySelector('section[aria-live] h2')?.textContent).toBe(label);
+    const header = page.querySelector('section[aria-live] header')!;
+    expect(header.querySelector('h2')?.textContent).toBe(label);
+    expect(header.querySelector('[aria-hidden="true"]')?.textContent).toBe(initials);
+    expect(header.querySelector('p')?.textContent).toBe(item.type === 'GROUP' ? 'Grupo' : 'Chat directo');
     requests.expectNone((request) => request.url === '/api/users');
   });
 
@@ -261,8 +267,8 @@ describe('Chat routes', () => {
       .flush({ items: [], hasMore: false, nextBefore: null });
   }
 
-  async function openChatWithPendingHistory() {
-    await restoreSession();
+  async function openChatWithPendingHistory(accessToken?: string) {
+    await restoreSession(accessToken);
     const harness = await RouterTestingHarness.create('/chat');
     requests.expectOne('/api/conversations').flush([
       conversation,
@@ -287,9 +293,45 @@ describe('Chat routes', () => {
   }
 
   function messageContents(page: HTMLElement) {
-    return [...page.querySelectorAll('[aria-label="Mensajes"] li p:last-child')]
+    return [...page.querySelectorAll('[aria-label="Mensajes"] .message-content')]
       .map((element) => element.textContent);
   }
+
+  it('labels own, received and system messages and shows their creation times in the local time zone', async () => {
+    const { harness, page, initial } = await openChatWithPendingHistory(currentUserToken);
+    const own = { ...historyMessage(1), senderId: currentUserId, senderUsername: null };
+    const received = historyMessage(2);
+    const system = { ...historyMessage(3), senderId: null, senderUsername: null };
+    initial.flush({ items: [system, received, own], hasMore: false, nextBefore: null });
+    await render(harness);
+
+    const bubbles = [...page.querySelectorAll('[aria-label="Mensajes"] li')];
+    expect(bubbles.map((bubble) => bubble.getAttribute('data-kind'))).toEqual(['own', 'received', 'system']);
+    expect(bubbles.map((bubble) => bubble.querySelector('.message-author')?.textContent))
+      .toEqual(['Tú', user.username, 'Sistema']);
+
+    const times = [...page.querySelectorAll('[aria-label="Mensajes"] time')];
+    const dates = [own.createdAt, received.createdAt, system.createdAt];
+    const localClock = new Intl.DateTimeFormat('es', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    expect(times.map((time) => time.getAttribute('datetime'))).toEqual(dates);
+    expect(times.map((time) => time.textContent?.trim()))
+      .toEqual(dates.map((date) => localClock.format(new Date(date))));
+  });
+
+  it('keeps messages neutral when the current user ID is unavailable and tolerates an invalid date', async () => {
+    const { harness, page, initial } = await openChatWithPendingHistory();
+    const withUsername = historyMessage(1);
+    const withoutUsername = { ...historyMessage(2), senderUsername: null, createdAt: 'invalid date' };
+    initial.flush({ items: [withoutUsername, withUsername], hasMore: false, nextBefore: null });
+    await render(harness);
+
+    const bubbles = [...page.querySelectorAll('[aria-label="Mensajes"] li')];
+    expect(bubbles.map((bubble) => bubble.getAttribute('data-kind'))).toEqual(['unknown', 'unknown']);
+    expect(bubbles.map((bubble) => bubble.querySelector('.message-author')?.textContent))
+      .toEqual(['ana · Autoría sin confirmar', 'Autoría desconocida']);
+    expect(bubbles[1].querySelector('time')).toBeNull();
+    expect(messageContents(page)).toEqual(['Mensaje 1', 'Mensaje 2']);
+  });
 
   function historyAction(page: HTMLElement) {
     return page.querySelector<HTMLButtonElement>('section[aria-live] > button')!;
@@ -476,7 +518,7 @@ describe('Chat routes', () => {
       content: 'Hola', createdAt: conversation.createdAt,
     }, { status: 201, statusText: 'Created' });
     await render(harness);
-    expect(page.querySelector('[aria-label="Mensajes"]')?.textContent).toBe('Hola');
+    expect(messageContents(page)).toEqual(['Hola']);
     expect(draftField(page).value).toBe('');
   });
 
@@ -529,7 +571,7 @@ describe('Chat routes', () => {
 
     chats[0].click();
     await render(harness);
-    expect(page.querySelector('[aria-label="Mensajes"]')?.textContent).toBe('Para el primer chat');
+    expect(messageContents(page)).toEqual(['Para el primer chat']);
     expect(draftField(page).value).toBe('');
   });
 });

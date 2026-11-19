@@ -2,7 +2,7 @@ import { afterNextRender, Component, computed, ElementRef, inject, Injector, sig
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
-import type { User } from '../../core/auth/auth';
+import { AuthService, type User } from '../../core/auth/auth';
 import { ChatApi } from '../../core/chat/chat-api';
 import type { Conversation, Message } from '../../core/chat/chat-api';
 
@@ -13,6 +13,14 @@ interface MessageHistoryState {
   hasMore: boolean;
   nextBefore: string | null;
 }
+
+type MessageKind = 'own' | 'received' | 'system' | 'unknown';
+
+const messageTimeFormat = new Intl.DateTimeFormat('es', {
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
 
 @Component({
   selector: 'app-chat-page',
@@ -55,7 +63,7 @@ interface MessageHistoryState {
                   <li class="min-w-0">
                     <button #resultButton type="button" [disabled]="!!opening()"
                       (click)="openDirect(user, resultButton)" class="sidebar-row search-result">
-                      <span class="sidebar-avatar" aria-hidden="true">{{ initials(name) }}</span>
+                      <span class="chat-avatar" aria-hidden="true">{{ initials(name) }}</span>
                       <span class="min-w-0 flex-1">
                         <span class="block truncate font-semibold">{{ name }}</span>
                         <span class="block truncate text-sm text-muted">
@@ -91,7 +99,7 @@ interface MessageHistoryState {
                 <li class="min-w-0">
                   <button #chatButton type="button" (click)="selectConversation(conversation.id, chatButton)"
                     [attr.aria-pressed]="selectedId() === conversation.id" [disabled]="!!opening()" class="sidebar-row">
-                    <span class="sidebar-avatar" aria-hidden="true">{{ initials(label) }}</span>
+                    <span class="chat-avatar" aria-hidden="true">{{ initials(label) }}</span>
                     <span class="min-w-0 truncate">{{ label }}</span>
                   </button>
                 </li>
@@ -104,9 +112,16 @@ interface MessageHistoryState {
       <section class="min-h-56 min-w-0 rounded-2xl p-5 ring-1 ring-divider md:block"
         [class.hidden]="!selected()" aria-live="polite">
         @if (selected(); as conversation) {
-          <header class="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h2 #conversationHeading tabindex="-1"
-              class="m-0 min-w-0 wrap-break-word text-xl font-semibold">{{ conversationLabel(conversation) }}</h2>
+          @let label = conversationLabel(conversation);
+          <header class="conversation-header mb-4 flex flex-wrap items-center justify-between gap-3 pb-4">
+            <div class="flex min-w-0 flex-auto items-center gap-3">
+              <span class="chat-avatar conversation-avatar" aria-hidden="true">{{ initials(label) }}</span>
+              <div class="min-w-0">
+                <h2 #conversationHeading tabindex="-1"
+                  class="m-0 wrap-break-word text-xl font-semibold">{{ label }}</h2>
+                <p class="m-0 text-sm text-muted">{{ conversation.type === 'GROUP' ? 'Grupo' : 'Chat directo' }}</p>
+              </div>
+            </div>
             <button type="button" class="button-secondary md:hidden" (click)="backToChats()">
               Volver a chats
             </button>
@@ -130,15 +145,17 @@ interface MessageHistoryState {
             }
           }
           @if (messages()[conversation.id]?.length) {
-            <ul aria-label="Mensajes" class="grid list-none gap-2 p-0">
+            <ul aria-label="Mensajes" class="grid list-none grid-cols-[minmax(0,1fr)] gap-3 p-0">
               @for (message of messages()[conversation.id]; track message.id) {
-                <li class="justify-self-end max-w-full rounded-xl bg-accent-soft px-4 py-2">
-                  @if (message.senderUsername) {
-                    <p class="m-0 mb-1 text-sm font-medium">{{ message.senderUsername }}</p>
-                  } @else if (!message.senderId) {
-                    <p class="m-0 mb-1 text-sm font-medium">Sistema</p>
+                @let kind = messageKind(message);
+                <li class="message-bubble" [attr.data-kind]="kind">
+                  <p class="message-author m-0 mb-1 text-xs font-semibold">{{ messageAuthor(message, kind) }}</p>
+                  <p class="message-content m-0 whitespace-pre-wrap">{{ message.content }}</p>
+                  @if (messageTime(message.createdAt); as time) {
+                    <time class="message-time mt-1 block text-xs text-muted" [attr.datetime]="message.createdAt">
+                      {{ time }}
+                    </time>
                   }
-                  <p class="m-0 whitespace-pre-wrap wrap-break-word">{{ message.content }}</p>
                 </li>
               }
             </ul>
@@ -208,7 +225,7 @@ interface MessageHistoryState {
       content: '';
     }
 
-    .sidebar-avatar {
+    .chat-avatar {
       display: grid;
       flex: 0 0 2.25rem;
       height: 2.25rem;
@@ -220,9 +237,71 @@ interface MessageHistoryState {
       font-weight: 700;
     }
 
-    .sidebar-row[aria-pressed='true'] .sidebar-avatar {
+    .sidebar-row[aria-pressed='true'] .chat-avatar,
+    .conversation-avatar {
       background: var(--color-accent);
       color: var(--color-surface);
+    }
+
+    .conversation-header {
+      border-bottom: 1px solid var(--color-divider);
+    }
+
+    .conversation-avatar {
+      flex-basis: 2.75rem;
+      height: 2.75rem;
+      font-size: 0.875rem;
+    }
+
+    .message-bubble {
+      box-sizing: border-box;
+      min-inline-size: 0;
+      max-inline-size: min(88%, 36rem);
+      justify-self: start;
+      padding: 0.5rem 0.875rem;
+      border: 1px solid var(--color-divider);
+      border-radius: 1rem;
+      background: var(--color-surface);
+      overflow-wrap: anywhere;
+    }
+
+    .message-bubble[data-kind='received'] {
+      border-end-start-radius: 0.375rem;
+    }
+
+    .message-bubble[data-kind='own'] {
+      justify-self: end;
+      border-color: transparent;
+      border-end-end-radius: 0.375rem;
+      background: var(--color-accent-soft);
+    }
+
+    .message-bubble[data-kind='own'] .message-author {
+      color: var(--color-accent-hover);
+    }
+
+    .message-bubble[data-kind='system'] {
+      justify-self: center;
+      border-color: transparent;
+      background: var(--color-canvas);
+      color: var(--color-muted);
+      font-size: 0.875rem;
+      text-align: center;
+    }
+
+    .message-bubble[data-kind='unknown'] {
+      border-style: dashed;
+      border-color: var(--color-control-border);
+      background: var(--color-canvas);
+    }
+
+    .message-time {
+      text-align: end;
+      white-space: nowrap;
+    }
+
+    .message-bubble[data-kind='system'] .message-time {
+      text-align: center;
     }
 
     .empty-chat-waves {
@@ -242,6 +321,7 @@ interface MessageHistoryState {
 })
 export class ChatPage {
   private readonly api = inject(ChatApi);
+  private readonly auth = inject(AuthService);
   private readonly injector = inject(Injector);
   private readonly chatsHeading = viewChild.required<ElementRef<HTMLHeadingElement>>('chatsHeading');
   private readonly conversationHeading = viewChild<ElementRef<HTMLHeadingElement>>('conversationHeading');
@@ -401,6 +481,28 @@ export class ChatPage {
     }
 
     return conversation.name || `Chat ${conversation.id}`;
+  }
+
+  protected messageKind(message: Message): MessageKind {
+    if (message.senderId === null) return 'system';
+    const currentUserId = this.auth.currentUserId();
+    if (!currentUserId || !message.senderId) return 'unknown';
+    return message.senderId.toLowerCase() === currentUserId ? 'own' : 'received';
+  }
+
+  protected messageAuthor(message: Message, kind: MessageKind) {
+    const username = message.senderUsername?.trim();
+    switch (kind) {
+      case 'own': return 'Tú';
+      case 'received': return username || 'Mensaje recibido';
+      case 'system': return 'Sistema';
+      case 'unknown': return username ? `${username} · Autoría sin confirmar` : 'Autoría desconocida';
+    }
+  }
+
+  protected messageTime(createdAt: string) {
+    const timestamp = Date.parse(createdAt);
+    return Number.isNaN(timestamp) ? null : messageTimeFormat.format(timestamp);
   }
 
   protected updateDraft(conversationId: string, draft: string) {
