@@ -1,5 +1,6 @@
 package com.learning.mocksap.conversation;
 
+import com.learning.mocksap.common.exceptions.ApiException;
 import com.learning.mocksap.common.exceptions.ResourceNotFoundException;
 import com.learning.mocksap.common.exceptions.SelfConversationException;
 import com.learning.mocksap.common.helper.ConversationAccessService;
@@ -20,6 +21,7 @@ import com.learning.mocksap.message.dto.request.SendMessageRequest;
 import com.learning.mocksap.message.dto.response.MessageResponse;
 import com.learning.mocksap.user.UserEntity;
 import com.learning.mocksap.user.UserRepository;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -113,7 +115,36 @@ public class ConversationService {
         UserEntity creator = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("404", "Usuario no encontrado"));
 
-        List<String> usernames = request.memberUsernames()
+        List<UserEntity> invitees = resolveInvitees(request.memberUsernames(), creator);
+
+        ConversationEntity conversation = new ConversationEntity();
+        conversation.setName(request.name().trim());
+        conversation.setType(ConversationType.GROUP);
+        conversation.setAvatarUrl(request.avatarUrl());
+        conversation.setCreatedBy(creator);
+
+        conversation.addMember(creator, ConversationRole.ADMIN);
+
+        for(UserEntity invitedUser : invitees){
+            conversation.addMember(invitedUser, ConversationRole.MEMBER);
+        }
+
+        ConversationEntity saved = conversationRepository.save(conversation);
+        List<MemberDto> membersDto = saved.getMembers()
+                .stream()
+                .map(MemberDto::toDto)
+                .toList();
+        return new CreateGroupResponse(
+                saved.getId(),
+                saved.getName(),
+                saved.getAvatarUrl(),
+                membersDto
+        );
+    }
+
+
+    private List<UserEntity> resolveInvitees(List<String> memberUsernames, UserEntity creator){
+        List<String> usernames = memberUsernames
                 .stream()
                 .map(s -> s.toLowerCase(Locale.ROOT).trim())
                 .distinct()
@@ -121,7 +152,7 @@ public class ConversationService {
                 .toList();
 
         if(usernames.isEmpty()){
-            throw new IllegalArgumentException("Lista no valida");
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Invita al menos a un usuario distinto al creador");
         }
 
         List<UserEntity> users = userRepository.findAllByUsernameIn(usernames);
@@ -138,30 +169,6 @@ public class ConversationService {
                     "Usuarios no encontrados: " + String.join(", ", missingUsernames)
             );
         }
-
-        ConversationEntity conversation = new ConversationEntity();
-        conversation.setName(request.name().trim());
-        conversation.setType(ConversationType.GROUP);
-        conversation.setAvatarUrl(request.avatarUrl());
-        conversation.setCreatedBy(creator);
-
-        conversation.addMember(creator, ConversationRole.ADMIN);
-
-        for(String username : usernames){
-            UserEntity invitedUser = usersByUsername.get(username);
-            conversation.addMember(invitedUser, ConversationRole.MEMBER);
-        }
-
-        ConversationEntity saved = conversationRepository.save(conversation);
-        List<MemberDto> membersDto = saved.getMembers()
-                .stream()
-                .map(MemberDto::toDto)
-                .toList();
-        return new CreateGroupResponse(
-                saved.getId(),
-                saved.getName(),
-                saved.getAvatarUrl(),
-                membersDto
-        );
+        return usernames.stream().map(usersByUsername::get).toList();
     }
 }
