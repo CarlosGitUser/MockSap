@@ -271,7 +271,8 @@ set as an `httpOnly` cookie by the server and never appears in JS-readable respo
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/api/conversations/{id}/members` | `{username}` — ADMIN only |
-| DELETE | `/api/conversations/{id}/members/{userId}` | ADMIN, or self-leave |
+| DELETE | `/api/conversations/{id}/members/{userId}` | ADMIN, or self-leave. Returns 204 on success or 409 if the last administrator would leave |
+| PUT | `/api/conversations/{id}/members/{userId}/admin` | ADMIN only. Promotes an existing member. Returns 204 even if the member is already an admin |
 | PATCH | `/api/conversations/{id}` | rename / change avatar — ADMIN |
 
 ### Attachments

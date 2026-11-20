@@ -23,6 +23,7 @@ import com.learning.mocksap.user.UserEntity;
 import com.learning.mocksap.user.UserRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
@@ -170,5 +171,52 @@ public class ConversationService {
             );
         }
         return usernames.stream().map(usersByUsername::get).toList();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void deleteGroupMember(UUID conversationId, UUID targetUserId, UUID actorId) {
+        ConversationEntity conversation = lockConversationForMember(conversationId, actorId);
+        boolean selfLeave = actorId.equals(targetUserId);
+        ConversationMemberEntity actorMembership = selfLeave
+                ? conversationAccessService.requireMembership(conversationId, actorId)
+                : conversationAccessService.requireAdmin(conversationId, actorId);
+        requireGroup(conversation);
+
+        ConversationMemberEntity targetMembership = selfLeave
+                ? actorMembership
+                : requireTargetMember(conversationId, targetUserId);
+        if (targetMembership.getRole() == ConversationRole.ADMIN
+                && conversationMemberRepository.countByConversation_IdAndRole(conversationId, ConversationRole.ADMIN) <= 1) {
+            String message = conversation.getMembers().size() == 1
+                    ? "Eres el único miembro del grupo. El grupo debe conservar un administrador."
+                    : "Designa a otro administrador antes de salir del grupo.";
+            throw new ApiException(HttpStatus.CONFLICT, message);
+        }
+
+        conversation.removeMember(targetMembership);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void promoteGroupMember(UUID conversationId, UUID targetUserId, UUID actorId) {
+        ConversationEntity conversation = lockConversationForMember(conversationId, actorId);
+        conversationAccessService.requireAdmin(conversationId, actorId);
+        requireGroup(conversation);
+        requireTargetMember(conversationId, targetUserId).promoteToAdmin();
+    }
+
+    private ConversationEntity lockConversationForMember(UUID conversationId, UUID actorId) {
+        return conversationRepository.findForMembershipUpdate(conversationId, actorId)
+                .orElseThrow(() -> new ResourceNotFoundException("Conversacion no encontrada"));
+    }
+
+    private void requireGroup(ConversationEntity conversation) {
+        if (conversation.getType() != ConversationType.GROUP) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Esta operación solo se admite en grupos.");
+        }
+    }
+
+    private ConversationMemberEntity requireTargetMember(UUID conversationId, UUID targetUserId) {
+        return conversationMemberRepository.findByConversation_idAndMember_Id(conversationId, targetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("El usuario no es miembro de este grupo."));
     }
 }

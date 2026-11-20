@@ -36,7 +36,7 @@ public class ConversationMemberEntity {
 
     @Column(name = "role", nullable = false)
     @Enumerated(EnumType.STRING)
-    ConversationRole role;
+    private ConversationRole role;
 
     @Column(name = "joined_at", nullable = false)
     private Instant joinedAt;
@@ -50,6 +50,10 @@ public class ConversationMemberEntity {
         this.member = Objects.requireNonNull(member);
         this.role = Objects.requireNonNull(role);
         this.joinedAt = Instant.now();
+    }
+
+    public void promoteToAdmin() {
+        this.role = ConversationRole.ADMIN;
     }
 
     void unlinkConversation(){

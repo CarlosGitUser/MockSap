@@ -2,7 +2,9 @@ package com.learning.mocksap.conversation.repository;
 
 import com.learning.mocksap.conversation.entity.ConversationEntity;
 import com.learning.mocksap.conversation.dto.response.ConversationProjection;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -19,6 +21,18 @@ import java.util.UUID;
 @Repository
 public interface ConversationRepository extends JpaRepository<ConversationEntity, UUID> {
     Optional<ConversationEntity> findByDirectKey(String directKey);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+    select c from ConversationEntity c
+    where c.id = :conversationId and exists (
+        select m.id from ConversationMemberEntity m
+        where m.conversation = c and m.member.id = :actorId
+    )
+    """)
+    Optional<ConversationEntity> findForMembershipUpdate(
+            @Param("conversationId") UUID conversationId, @Param("actorId") UUID actorId);
+
     @Query("""
     select new com.learning.mocksap.conversation.dto.response.ConversationProjection(
         c.id,

@@ -93,5 +93,25 @@ public class ConversationController {
 		return ResponseEntity.status(HttpStatus.CREATED).body(response);
 	}
 
+    @DeleteMapping("/{id}/members/{userId}")
+    public ResponseEntity<Void> deleteMember(
+            @AuthenticationPrincipal UUID actorId,
+            @PathVariable("id") UUID conversationId,
+            @PathVariable("userId") UUID targetUserId
+    ) {
+        service.deleteGroupMember(conversationId, targetUserId, actorId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/{id}/members/{userId}/admin")
+    public ResponseEntity<Void> promoteMember(
+            @AuthenticationPrincipal UUID actorId,
+            @PathVariable("id") UUID conversationId,
+            @PathVariable("userId") UUID targetUserId
+    ) {
+        service.promoteGroupMember(conversationId, targetUserId, actorId);
+        return ResponseEntity.noContent().build();
+    }
+
 
 }

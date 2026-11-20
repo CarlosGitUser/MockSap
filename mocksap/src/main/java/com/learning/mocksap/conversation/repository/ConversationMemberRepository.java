@@ -1,6 +1,7 @@
 package com.learning.mocksap.conversation.repository;
 
 import com.learning.mocksap.conversation.entity.ConversationMemberEntity;
+import com.learning.mocksap.conversation.type.ConversationRole;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -21,4 +22,6 @@ public interface ConversationMemberRepository extends JpaRepository<Conversation
     order by m.joinedAt desc
     """)
     List<ConversationMemberEntity> findByConversationIdWithUsers(@Param("conversationId") UUID id);
+
+    long countByConversation_IdAndRole(UUID conversationId, ConversationRole role);
 }
