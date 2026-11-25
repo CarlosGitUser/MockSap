@@ -14,6 +14,36 @@ export interface Conversation {
   otherParticipant: User | null;
 }
 
+export interface GroupMember {
+  userId: string;
+  username: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  role: 'ADMIN' | 'MEMBER';
+  joinedAt: string;
+}
+
+export interface CreateGroupRequest {
+  name: string;
+  memberUsernames: string[];
+  avatarUrl?: string | null;
+}
+
+export interface CreateGroupResponse {
+  groupId: string;
+  name: string;
+  avatarUrl: string | null;
+  members: GroupMember[];
+}
+
+export interface GroupDetails {
+  groupName: string;
+  avatarUrl: string | null;
+  members: GroupMember[];
+}
+
+type AddedGroupMember = Omit<User, 'displayName'> & { displayName: string | null };
+
 export interface Message {
   id: string;
   conversationId: string;
@@ -59,6 +89,32 @@ export class ChatApi {
 
   openDirect(username: string) {
     return this.http.post<Conversation>(`${conversationsUrl}/direct`, { username });
+  }
+
+  createGroup(request: CreateGroupRequest) {
+    return this.http.post<CreateGroupResponse>(`${conversationsUrl}/group`, request);
+  }
+
+  getGroupDetails(conversationId: string) {
+    const id = encodeURIComponent(conversationId);
+    return this.http.get<GroupDetails>(`${conversationsUrl}/${id}`);
+  }
+
+  addGroupMember(conversationId: string, username: string) {
+    const id = encodeURIComponent(conversationId);
+    return this.http.post<AddedGroupMember>(`${conversationsUrl}/${id}/members`, { username });
+  }
+
+  removeGroupMember(conversationId: string, userId: string) {
+    const id = encodeURIComponent(conversationId);
+    const memberId = encodeURIComponent(userId);
+    return this.http.delete<void>(`${conversationsUrl}/${id}/members/${memberId}`);
+  }
+
+  promoteGroupMember(conversationId: string, userId: string) {
+    const id = encodeURIComponent(conversationId);
+    const memberId = encodeURIComponent(userId);
+    return this.http.put<void>(`${conversationsUrl}/${id}/members/${memberId}/admin`, null);
   }
 
   getMessageHistory(conversationId: string, before?: string) {

@@ -5,7 +5,7 @@ import { provideRouter } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthService, authInterceptor } from '../auth/auth';
 import { ChatApi } from './chat-api';
-import type { Conversation, Message } from './chat-api';
+import type { Conversation, CreateGroupResponse, GroupDetails, GroupMember, Message } from './chat-api';
 
 const user = { id: 'user-1', username: 'ana', displayName: 'Ana' };
 const conversation: Conversation = {
@@ -18,6 +18,26 @@ const conversation: Conversation = {
   createdAt: '2026-11-13T20:00:00Z',
   otherParticipant: user,
 };
+const groupId = 'group/1';
+const invitee = { id: 'user/2', username: 'luz', displayName: null };
+const groupMembers: GroupMember[] = [
+  {
+    userId: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    avatarUrl: null,
+    role: 'ADMIN',
+    joinedAt: conversation.createdAt,
+  },
+  {
+    userId: invitee.id,
+    username: invitee.username,
+    displayName: invitee.displayName,
+    avatarUrl: null,
+    role: 'MEMBER',
+    joinedAt: conversation.createdAt,
+  },
+];
 
 describe('ChatApi', () => {
   let api: ChatApi;
@@ -68,6 +88,64 @@ describe('ChatApi', () => {
     expect(request.request.body).toEqual({ username: user.username });
     request.flush(conversation, { status, statusText });
     expect(await result).toEqual(conversation);
+  });
+
+  it('creates a group and returns its groupId and members on HTTP 201', async () => {
+    const group: CreateGroupResponse = {
+      groupId,
+      name: 'Amigos',
+      avatarUrl: null,
+      members: groupMembers,
+    };
+    const result = firstValueFrom(
+      api.createGroup({ name: group.name, memberUsernames: [invitee.username] }),
+    );
+    const request = requests.expectOne({ method: 'POST', url: '/api/conversations/group' });
+    expect(request.request.body).toEqual({ name: 'Amigos', memberUsernames: ['luz'] });
+    request.flush(group, { status: 201, statusText: 'Created' });
+    expect(await result).toEqual(group);
+  });
+
+  it('returns group details with the group name and member roles on HTTP 200', async () => {
+    const details: GroupDetails = { groupName: 'Amigos', avatarUrl: null, members: groupMembers };
+    const result = firstValueFrom(api.getGroupDetails(groupId));
+    const request = requests.expectOne({ method: 'GET', url: '/api/conversations/group%2F1' });
+    expect(request.request.body).toBeNull();
+    request.flush(details);
+    expect(await result).toEqual(details);
+  });
+
+  it('posts the username and returns the added user on HTTP 200', async () => {
+    const result = firstValueFrom(api.addGroupMember(groupId, invitee.username));
+    const request = requests.expectOne({
+      method: 'POST',
+      url: '/api/conversations/group%2F1/members',
+    });
+    expect(request.request.body).toEqual({ username: 'luz' });
+    request.flush(invitee);
+    expect(await result).toEqual(invitee);
+  });
+
+  it('deletes a group membership and completes on HTTP 204', async () => {
+    const result = firstValueFrom(api.removeGroupMember(groupId, invitee.id));
+    const request = requests.expectOne({
+      method: 'DELETE',
+      url: '/api/conversations/group%2F1/members/user%2F2',
+    });
+    expect(request.request.body).toBeNull();
+    request.flush(null, { status: 204, statusText: 'No Content' });
+    expect(await result).toBeNull();
+  });
+
+  it('promotes a group member with a bodyless PUT and completes on HTTP 204', async () => {
+    const result = firstValueFrom(api.promoteGroupMember(groupId, invitee.id));
+    const request = requests.expectOne({
+      method: 'PUT',
+      url: '/api/conversations/group%2F1/members/user%2F2/admin',
+    });
+    expect(request.request.body).toBeNull();
+    request.flush(null, { status: 204, statusText: 'No Content' });
+    expect(await result).toBeNull();
   });
 
   it.each([undefined, 'cursor-id'])('loads history with before=%s and normalizes message IDs', async (before) => {
