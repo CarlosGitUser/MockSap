@@ -127,6 +127,7 @@ describe('GroupMembers', () => {
     expect(memberRows()).toHaveLength(2);
     expect(panel.querySelector('strong')).toBeNull();
     expect(panel.textContent).not.toContain('(Tú)');
+    expect(panel.textContent).not.toContain('Salir del grupo');
   });
 
   it('shows a load error and fetches members again when retried', () => {
@@ -417,5 +418,26 @@ describe('GroupMembers', () => {
     expect(memberRoles()).toEqual(['Administrador', 'Miembro']);
     expect(promoteButton('carlos')?.disabled).toBe(false);
     requests.expectNone({ method: 'GET', url: detailsUrl });
+  });
+
+  it('delegates the leave request and disables membership controls while it is pending', () => {
+    const requested = vi.fn();
+    fixture.componentInstance.leaveRequested.subscribe(requested);
+    currentUserId.set('user-1');
+    flushDetails();
+    const leave = [...panel.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === 'Salir del grupo')!;
+    leave.click();
+    expect(requested).toHaveBeenCalledTimes(1);
+
+    fixture.componentRef.setInput('leaving', true);
+    fixture.detectChanges();
+    expect(leave.disabled).toBe(true);
+    expect(leave.textContent).toBe('Saliendo…');
+    expect(promoteButton('carlos')?.disabled).toBe(true);
+    expect(removeButton('carlos')?.disabled).toBe(true);
+    leave.click();
+    expect(requested).toHaveBeenCalledTimes(1);
+    requests.expectNone((request) => request.method === 'DELETE');
   });
 });

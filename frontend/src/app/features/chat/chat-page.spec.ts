@@ -434,6 +434,172 @@ describe('Chat routes', () => {
     expect(page.querySelector('#group-members-panel strong')?.textContent).toBe('Administrador');
   });
 
+  const groupDetailsUrl = '/api/conversations/group-1';
+  const leaveGroupUrl = `${groupDetailsUrl}/members/${currentUserId}`;
+
+  function leaveButton(page: HTMLElement) {
+    return [...page.querySelectorAll<HTMLButtonElement>('#group-members-panel button')]
+      .find((button) => button.textContent?.trim() === 'Salir del grupo')!;
+  }
+
+  function listedChatNames(page: HTMLElement) {
+    return [...page.querySelectorAll('ul[aria-labelledby="conversations-title"] button span:not([aria-hidden])')]
+      .map((label) => label.textContent);
+  }
+
+  async function openGroupForLeave({
+    role = 'MEMBER',
+    otherRole = 'ADMIN',
+    pendingHistory = false,
+  }: {
+    role?: 'ADMIN' | 'MEMBER';
+    otherRole?: 'ADMIN' | 'MEMBER';
+    pendingHistory?: boolean;
+  } = {}) {
+    await restoreSession(currentUserToken);
+    const harness = await RouterTestingHarness.create('/chat');
+    requests.expectOne('/api/conversations').flush([createdGroup, conversation]);
+    const page = await render(harness);
+    const chats = page.querySelectorAll<HTMLButtonElement>('ul[aria-labelledby="conversations-title"] button');
+    chats[0].click();
+    const history = requests.expectOne({ method: 'GET', url: `${groupDetailsUrl}/messages?limit=30` });
+    if (!pendingHistory) history.flush({ items: [historyMessage(1)], hasMore: false, nextBefore: null });
+    await render(harness);
+    const toggle = membersButton(page)!;
+    toggle.click();
+    await render(harness);
+    const details: GroupDetails = {
+      groupName: createdGroup.name,
+      avatarUrl: null,
+      members: [
+        { userId: currentUserId, username: 'sofia', displayName: 'Sofía', role,
+          avatarUrl: null, joinedAt: createdGroup.createdAt },
+        { userId: user.id, username: user.username, displayName: user.displayName, role: otherRole,
+          avatarUrl: null, joinedAt: createdGroup.createdAt },
+      ],
+    };
+    requests.expectOne({ method: 'GET', url: groupDetailsUrl }).flush(details);
+    await render(harness);
+    return { harness, page, chats, history, toggle };
+  }
+
+  it.each(['ADMIN', 'MEMBER'] as const)('removes the selected group and returns focus after a successful %s leave', async (role) => {
+    const { harness, page } = await openGroupForLeave({ role });
+    expect(messageContents(page)).toEqual(['Mensaje 1']);
+    enterDraft(page, 'Borrador del grupo');
+    const button = leaveButton(page);
+    button.click();
+    button.click();
+    const leave = requests.expectOne({ method: 'DELETE', url: leaveGroupUrl });
+    expect(leave.request.headers.get('Authorization')).toBe(`Bearer ${currentUserToken}`);
+    await render(harness);
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toContain('Saliendo');
+    expect(listedChatNames(page)).toEqual(['Equipo', 'Ana']);
+
+    leave.flush(null, { status: 204, statusText: 'No Content' });
+    await render(harness);
+    expect(listedChatNames(page)).toEqual(['Ana']);
+    expect(page.querySelector('aside [aria-pressed="true"]')).toBeNull();
+    expect(page.querySelector('#group-members-panel')).toBeNull();
+    expect(page.querySelector('#message-draft')).toBeNull();
+    expect(messageContents(page)).toEqual([]);
+    expect(document.activeElement).toBe(page.querySelector('h1'));
+  });
+
+  it('keeps the group, role and draft when the last admin receives HTTP 409', async () => {
+    const { harness, page } = await openGroupForLeave({ role: 'ADMIN', otherRole: 'MEMBER' });
+    enterDraft(page, 'Borrador del administrador');
+    leaveButton(page).click();
+    const message = 'Designa a otro administrador antes de salir del grupo.';
+    requests.expectOne({ method: 'DELETE', url: leaveGroupUrl }).flush(
+      { status: 409, message }, { status: 409, statusText: 'Conflict' },
+    );
+    await render(harness);
+    expect(listedChatNames(page)).toEqual(['Equipo', 'Ana']);
+    expect(page.querySelector('section[aria-live] header h2')?.textContent).toBe('Equipo');
+    expect(page.querySelector('#group-members-panel [role="alert"]')?.textContent).toBe(message);
+    expect(page.querySelector('#group-members-panel strong')?.textContent).toBe('Administrador');
+    expect(draftField(page).value).toBe('Borrador del administrador');
+    expect(messageContents(page)).toEqual(['Mensaje 1']);
+    expect(leaveButton(page).disabled).toBe(false);
+    requests.expectNone({ method: 'GET', url: groupDetailsUrl });
+  });
+
+  it('finishes leaving the original group even after switching chats and cancels its pending history', async () => {
+    const { harness, page, chats, history } = await openGroupForLeave({ pendingHistory: true });
+    leaveButton(page).click();
+    const leave = requests.expectOne({ method: 'DELETE', url: leaveGroupUrl });
+    chats[1].click();
+    flushEmptyHistory(conversation.id);
+    await render(harness);
+    enterDraft(page, 'Borrador del chat directo');
+
+    expect(leave.cancelled).toBe(false);
+    expect(history.cancelled).toBe(false);
+    leave.flush(null, { status: 204, statusText: 'No Content' });
+    await render(harness);
+    expect(history.cancelled).toBe(true);
+    expect(listedChatNames(page)).toEqual(['Ana']);
+    expect(page.querySelector('section[aria-live] header h2')?.textContent).toBe('Ana');
+    expect(draftField(page).value).toBe('Borrador del chat directo');
+    expect(page.querySelector('aside [aria-pressed="true"]')).toBe(chats[1]);
+  });
+
+  it('does not reinsert a departed group when an earlier conversation list arrives', async () => {
+    const { harness, page } = await openGroupForLeave();
+    const nextGroup: Conversation = { ...createdGroup, id: 'group-2', name: 'Proyecto' };
+    const form = await prepareGroup(harness, page);
+    form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    requests.expectOne({ method: 'POST', url: '/api/conversations/group' })
+      .flush({ ...groupResponse, groupId: nextGroup.id }, { status: 201, statusText: 'Created' });
+    const earlierList = requests.expectOne({ method: 'GET', url: '/api/conversations' });
+    await render(harness);
+
+    leaveButton(page).click();
+    requests.expectOne({ method: 'DELETE', url: leaveGroupUrl })
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await render(harness);
+    expect(listedChatNames(page)).toEqual(['Ana']);
+
+    earlierList.flush([createdGroup, nextGroup, conversation]);
+    await render(harness);
+    flushEmptyHistory(nextGroup.id);
+    await render(harness);
+    expect(listedChatNames(page)).toEqual(['Proyecto', 'Ana']);
+    expect(page.querySelector('section[aria-live] header h2')?.textContent).toBe('Proyecto');
+  });
+
+  it('removes the group when reopening its detail confirms lost access', async () => {
+    const { harness, page, toggle } = await openGroupForLeave();
+    toggle.click();
+    await render(harness);
+    toggle.click();
+    await render(harness);
+    requests.expectOne({ method: 'GET', url: groupDetailsUrl })
+      .flush(null, { status: 404, statusText: 'Not Found' });
+    await render(harness);
+
+    expect(listedChatNames(page)).toEqual(['Ana']);
+    expect(page.querySelector('section[aria-live] header h2')).toBeNull();
+    expect(page.querySelector('aside [role="alert"]')?.textContent).toBe('Ya no tienes acceso al grupo Equipo.');
+    expect(document.activeElement).toBe(page.querySelector('h1'));
+  });
+
+  it('checks detail access after a 404 from the leave request before removing the group', async () => {
+    const { harness, page } = await openGroupForLeave();
+    leaveButton(page).click();
+    requests.expectOne({ method: 'DELETE', url: leaveGroupUrl })
+      .flush(null, { status: 404, statusText: 'Not Found' });
+    await render(harness);
+    const detail = requests.expectOne({ method: 'GET', url: groupDetailsUrl });
+    expect(listedChatNames(page)).toEqual(['Equipo', 'Ana']);
+    detail.flush(null, { status: 404, statusText: 'Not Found' });
+    await render(harness);
+    expect(listedChatNames(page)).toEqual(['Ana']);
+    expect(page.querySelector('section[aria-live] header h2')).toBeNull();
+  });
+
   it('shows loading and errors, retries the conversation list, and distinguishes empty search results', async () => {
     await restoreSession();
     const harness = await RouterTestingHarness.create('/chat');

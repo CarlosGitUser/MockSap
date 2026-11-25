@@ -1,7 +1,11 @@
-import { afterNextRender, Component, computed, ElementRef, inject, Injector, signal, viewChild } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import {
+  afterNextRender, Component, computed, DestroyRef, ElementRef, inject, Injector, signal, viewChild,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { firstValueFrom } from 'rxjs';
+import { filter, firstValueFrom, Subject, takeUntil } from 'rxjs';
 import { AuthService, type User } from '../../core/auth/auth';
 import { ChatApi } from '../../core/chat/chat-api';
 import type { Conversation, Message } from '../../core/chat/chat-api';
@@ -15,6 +19,17 @@ interface MessageHistoryState {
   error: boolean;
   hasMore: boolean;
   nextBefore: string | null;
+}
+
+interface GroupLeaveState {
+  pending: boolean;
+  error: string;
+}
+
+function withoutConversationEntry<T>(entries: Partial<Record<string, T>>, conversationId: string) {
+  const remaining = { ...entries };
+  delete remaining[conversationId];
+  return remaining;
 }
 
 type MessageKind = 'own' | 'received' | 'system' | 'unknown';
@@ -97,6 +112,9 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
 
         <section class="mt-5 min-w-0 p-0" aria-labelledby="conversations-title">
           <h2 id="conversations-title" class="mt-0 mb-2 px-2 text-base font-semibold">Conversaciones</h2>
+          @if (groupAccessMessage()) {
+            <p role="alert" class="mt-0 mb-2 rounded-lg bg-danger-soft px-3 py-2 text-sm">{{ groupAccessMessage() }}</p>
+          }
           @if (loading()) {
             <p role="status" class="m-0 px-2 py-3 text-sm text-muted">{{
               pendingGroupId() ? 'Abriendo el grupo…' : 'Cargando conversaciones…'
@@ -153,7 +171,11 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
             }
           </header>
           @if (conversation.type === 'GROUP' && groupMembersOpen()) {
-            <app-group-members class="mb-2 block min-w-0 shrink-0" [conversationId]="conversation.id" />
+            @let leave = groupLeaves()[conversation.id];
+            <app-group-members class="mb-2 block min-w-0 shrink-0" [conversationId]="conversation.id"
+              [leaving]="leave?.pending ?? false" [leaveError]="leave?.error ?? ''"
+              (leaveRequested)="leaveGroup(conversation.id)"
+              (accessLost)="removeUnavailableGroup(conversation.id)" />
           }
           <div #historyViewport class="chat-history min-h-0 flex-1 overflow-y-auto px-1 py-1"
             role="region" aria-label="Historial de mensajes" tabindex="0">
@@ -368,6 +390,9 @@ export class ChatPage {
   private readonly api = inject(ChatApi);
   private readonly auth = inject(AuthService);
   private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly conversationRemoved = new Subject<string>();
+  private readonly groupsRemovedDuringListLoad = new Set<string>();
   private readonly chatsHeading = viewChild.required<ElementRef<HTMLHeadingElement>>('chatsHeading');
   private readonly conversationHeading = viewChild<ElementRef<HTMLHeadingElement>>('conversationHeading');
   private readonly historyViewport = viewChild<ElementRef<HTMLDivElement>>('historyViewport');
@@ -389,6 +414,8 @@ export class ChatPage {
   protected readonly groupFormOpen = signal(false);
   protected readonly pendingGroupId = signal<string | null>(null);
   protected readonly groupMembersOpen = signal(false);
+  protected readonly groupLeaves = signal<Partial<Record<string, GroupLeaveState>>>({});
+  protected readonly groupAccessMessage = signal('');
   protected readonly drafts = signal<Partial<Record<string, string>>>({});
   protected readonly messages = signal<Partial<Record<string, Message[]>>>({});
   protected readonly history = signal<Partial<Record<string, MessageHistoryState>>>({});
@@ -402,11 +429,13 @@ export class ChatPage {
 
   protected async loadConversations() {
     const request = ++this.conversationsRequest;
+    this.groupsRemovedDuringListLoad.clear();
     this.loading.set(true);
     this.listError.set(false);
     try {
-      const conversations = await firstValueFrom(this.api.listConversations());
+      const listed = await firstValueFrom(this.api.listConversations());
       if (request !== this.conversationsRequest) return;
+      const conversations = listed.filter((conversation) => !this.groupsRemovedDuringListLoad.has(conversation.id));
       this.conversations.update((current) => {
         const byId = new Map(conversations.map((conversation) => [conversation.id, conversation]));
         for (const conversation of current) {
@@ -482,6 +511,7 @@ export class ChatPage {
   protected selectConversation(conversationId: string, trigger: HTMLButtonElement) {
     const changed = this.selectedId() !== conversationId;
     this.conversationTrigger = trigger;
+    this.groupAccessMessage.set('');
     if (changed) this.groupMembersOpen.set(false);
     this.selectedId.set(conversationId);
     if (!this.history()[conversationId]?.loaded) {
@@ -510,6 +540,73 @@ export class ChatPage {
     }, { injector: this.injector });
   }
 
+  protected async leaveGroup(conversationId: string) {
+    const userId = this.auth.currentUserId();
+    const conversation = this.selected();
+    if (!userId || conversation?.id !== conversationId || conversation.type !== 'GROUP'
+        || this.groupLeaves()[conversationId]?.pending) return;
+
+    this.groupLeaves.update((current) => ({ ...current, [conversationId]: { pending: true, error: '' } }));
+    try {
+      await firstValueFrom(this.api.removeGroupMember(conversationId, userId).pipe(
+        takeUntilDestroyed(this.destroyRef),
+      ));
+      if (this.hasConversation(conversationId)) this.discardGroup(conversationId);
+    } catch (error: unknown) {
+      if (!this.hasConversation(conversationId)) return;
+      const response = error instanceof HttpErrorResponse ? error : null;
+      if (response?.status === 403 || response?.status === 404) await this.verifyGroupAccess(conversationId);
+      if (!this.hasConversation(conversationId)) return;
+
+      const message: unknown = response?.error?.message;
+      const leaveError = typeof message === 'string' && message.trim()
+        ? message.trim()
+        : 'No se pudo salir del grupo. Vuelve a intentarlo.';
+      this.groupLeaves.update((current) => ({
+        ...current,
+        [conversationId]: { pending: false, error: leaveError },
+      }));
+    }
+  }
+
+  protected removeUnavailableGroup(conversationId: string) {
+    const group = this.conversations().find((conversation) => conversation.id === conversationId);
+    if (!group) return;
+    this.groupAccessMessage.set(`Ya no tienes acceso al grupo ${this.conversationLabel(group)}.`);
+    this.discardGroup(conversationId);
+  }
+
+  private async verifyGroupAccess(conversationId: string) {
+    try {
+      await firstValueFrom(this.api.getGroupDetails(conversationId).pipe(takeUntilDestroyed(this.destroyRef)));
+    } catch (error: unknown) {
+      if (this.hasConversation(conversationId) && error instanceof HttpErrorResponse
+          && (error.status === 403 || error.status === 404)) {
+        this.removeUnavailableGroup(conversationId);
+      }
+    }
+  }
+
+  private discardGroup(conversationId: string) {
+    this.groupsRemovedDuringListLoad.add(conversationId);
+    this.conversations.update((current) => current.filter((conversation) => conversation.id !== conversationId));
+    this.groupLeaves.update((current) => withoutConversationEntry(current, conversationId));
+    this.history.update((current) => withoutConversationEntry(current, conversationId));
+    this.messages.update((current) => withoutConversationEntry(current, conversationId));
+    this.drafts.update((current) => withoutConversationEntry(current, conversationId));
+    this.sendErrors.update((current) => withoutConversationEntry(current, conversationId));
+    this.conversationRemoved.next(conversationId);
+    if (this.selectedId() === conversationId) this.backToChats();
+  }
+
+  private hasConversation(conversationId: string) {
+    return !this.destroyRef.destroyed && this.conversations().some((conversation) => conversation.id === conversationId);
+  }
+
+  private whenConversationRemoved(conversationId: string) {
+    return this.conversationRemoved.pipe(filter((removedId) => removedId === conversationId));
+  }
+
   protected async loadHistory(conversationId: string, older = false) {
     const previous = this.history()[conversationId] ?? {
       loaded: false, loading: false, error: false, hasMore: false, nextBefore: null,
@@ -526,7 +623,11 @@ export class ChatPage {
       const page = await firstValueFrom(this.api.getMessageHistory(
         conversationId,
         older ? previous.nextBefore! : undefined,
-      ));
+      ).pipe(
+        takeUntil(this.whenConversationRemoved(conversationId)),
+        takeUntilDestroyed(this.destroyRef),
+      ), { defaultValue: null });
+      if (!page || !this.hasConversation(conversationId)) return;
       if (older) this.preserveHistoryPosition(conversationId);
       this.messages.update((current) => {
         const existing = current[conversationId] ?? [];
@@ -545,6 +646,7 @@ export class ChatPage {
       }));
       if (!older) this.scrollHistoryToEnd(conversationId);
     } catch {
+      if (!this.hasConversation(conversationId)) return;
       if (older) this.preserveHistoryPosition(conversationId);
       this.history.update((current) => ({
         ...current,
@@ -627,7 +729,11 @@ export class ChatPage {
     this.sendingId.set(conversationId);
     this.sendErrors.update((current) => ({ ...current, [conversationId]: false }));
     try {
-      const message = await firstValueFrom(this.api.sendMessage(conversationId, draft));
+      const message = await firstValueFrom(this.api.sendMessage(conversationId, draft).pipe(
+        takeUntil(this.whenConversationRemoved(conversationId)),
+        takeUntilDestroyed(this.destroyRef),
+      ), { defaultValue: null });
+      if (!message || !this.hasConversation(conversationId)) return;
       const viewport = this.activeHistoryViewport(conversationId);
       if (viewport && !this.history()[conversationId]?.loading &&
           viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) {
@@ -640,7 +746,9 @@ export class ChatPage {
       });
       this.updateDraft(conversationId, '');
     } catch {
-      this.sendErrors.update((current) => ({ ...current, [conversationId]: true }));
+      if (this.hasConversation(conversationId)) {
+        this.sendErrors.update((current) => ({ ...current, [conversationId]: true }));
+      }
     } finally {
       this.sendingId.set(null);
     }

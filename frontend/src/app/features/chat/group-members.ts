@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, DestroyRef, inject, input, OnInit, signal } from '@angular/core';
+import { Component, computed, DestroyRef, inject, input, OnInit, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { finalize } from 'rxjs';
@@ -23,8 +23,15 @@ interface MembershipChange {
         @if (currentRole(); as role) {
           <p class="m-0 text-sm text-muted">Tu rol <strong class="text-ink">{{ roleLabel(role) }}</strong></p>
         }
+        @if (canLeave()) {
+          <button type="button" class="button-secondary text-sm" [disabled]="membershipBusy()"
+            (click)="requestLeave()">{{ leaving() ? 'Saliendo…' : 'Salir del grupo' }}</button>
+        }
       </div>
 
+      @if (leaveError()) {
+        <p role="alert" class="mt-2 mb-0 text-sm">{{ leaveError() }}</p>
+      }
       @if (changeError()) {
         <p role="alert" class="mt-2 mb-0 text-sm">{{ changeError() }}</p>
       }
@@ -43,14 +50,15 @@ interface MembershipChange {
       }
       @if (details(); as group) {
         @let pending = memberChange();
+        @let busy = membershipBusy();
         @if (canManageMembers()) {
           <form class="mt-2 grid gap-1" aria-label="Agregar integrante" (ngSubmit)="searchInvitees()">
             <label for="member-prefix" class="text-sm font-medium">Agregar integrante por nombre de usuario</label>
             <div class="flex min-w-0 gap-2">
               <input id="member-prefix" name="memberPrefix" type="search" [(ngModel)]="prefix"
-                class="w-0 min-w-0 flex-1" autocomplete="off" [readOnly]="searching() || !!pending">
+                class="w-0 min-w-0 flex-1" autocomplete="off" [readOnly]="searching() || busy">
               <button type="submit" class="button-secondary text-sm"
-                [disabled]="!prefix.trim() || searching() || !!pending">Buscar</button>
+                [disabled]="!prefix.trim() || searching() || busy">Buscar</button>
             </div>
           </form>
           @if (searching()) {
@@ -63,7 +71,7 @@ interface MembershipChange {
                 @for (user of users; track user.id) {
                   <li class="min-w-0">
                     <button type="button" class="button-secondary flex w-full justify-between gap-2 text-left text-sm"
-                      [disabled]="!!pending" (click)="addMember(user)">
+                      [disabled]="busy" (click)="addMember(user)">
                       <span class="min-w-0">
                         @if (user.displayName; as name) {
                           <span class="block truncate">{{ name }}</span>
@@ -105,14 +113,14 @@ interface MembershipChange {
                   @if (member.role === 'MEMBER') {
                     <button type="button" class="button-secondary text-xs"
                       [attr.aria-label]="'Hacer administrador a @' + member.username"
-                      [disabled]="!!pending" (click)="promoteMember(member)">{{
+                      [disabled]="busy" (click)="promoteMember(member)">{{
                         pending && pending.action === 'promote' && pending.userId === member.userId
                           ? 'Promoviendo…' : 'Hacer administrador'
                       }}</button>
                   }
                   <button type="button" class="button-secondary text-xs"
                     [attr.aria-label]="'Expulsar a @' + member.username"
-                    [disabled]="!!pending" (click)="removeMember(member)">{{
+                    [disabled]="busy" (click)="removeMember(member)">{{
                       pending && pending.action === 'remove' && pending.userId === member.userId
                         ? 'Expulsando…' : 'Expulsar'
                     }}</button>
@@ -127,6 +135,10 @@ interface MembershipChange {
 })
 export class GroupMembers implements OnInit {
   readonly conversationId = input.required<string>();
+  readonly leaving = input(false);
+  readonly leaveError = input('');
+  readonly leaveRequested = output<void>();
+  readonly accessLost = output<void>();
   private readonly api = inject(ChatApi);
   private readonly auth = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
@@ -145,9 +157,9 @@ export class GroupMembers implements OnInit {
     return this.details()?.members.find((member) => member.userId.toLowerCase() === userId);
   });
   protected readonly currentRole = computed(() => this.currentMember()?.role);
-  protected readonly canManageMembers = computed(() =>
-    this.currentRole() === 'ADMIN' && !this.loading() && !this.loadError(),
-  );
+  protected readonly canLeave = computed(() => !!this.currentRole() && !this.loading() && !this.loadError());
+  protected readonly canManageMembers = computed(() => this.canLeave() && this.currentRole() === 'ADMIN');
+  protected readonly membershipBusy = computed(() => this.leaving() || !!this.memberChange());
   protected readonly availableUsers = computed(() => {
     const members = this.details()?.members ?? [];
     const memberIds = new Set(members.map((member) => member.userId.toLowerCase()));
@@ -170,15 +182,21 @@ export class GroupMembers implements OnInit {
       next: (details) => this.details.set(details),
       error: (error: unknown) => {
         const status = error instanceof HttpErrorResponse ? error.status : null;
-        if (status === 403 || status === 404 || this.confirmedChange()) this.details.set(null);
+        const accessLost = status === 403 || status === 404;
+        if (accessLost || this.confirmedChange()) this.details.set(null);
         this.loadError.set(true);
+        if (accessLost) this.accessLost.emit();
       },
     });
   }
 
+  protected requestLeave() {
+    if (this.canLeave() && !this.membershipBusy()) this.leaveRequested.emit();
+  }
+
   protected searchInvitees() {
     const prefix = this.prefix.trim();
-    if (!this.canManageMembers() || !prefix || this.searching() || this.memberChange()) return;
+    if (!this.canManageMembers() || !prefix || this.searching() || this.membershipBusy()) return;
 
     this.searching.set(true);
     this.searchError.set('');
@@ -196,7 +214,7 @@ export class GroupMembers implements OnInit {
 
   protected addMember(user: User) {
     const eligible = this.availableUsers()?.some((candidate) => candidate.id === user.id);
-    if (!this.canManageMembers() || this.memberChange() || !eligible) return;
+    if (!this.canManageMembers() || this.membershipBusy() || !eligible) return;
 
     this.startChange({ action: 'add', userId: user.id });
     this.api.addGroupMember(this.conversationId(), user.username).pipe(
@@ -210,7 +228,7 @@ export class GroupMembers implements OnInit {
 
   protected removeMember(member: GroupMember) {
     const isSelf = member.userId.toLowerCase() === this.auth.currentUserId();
-    if (!this.canManageMembers() || this.memberChange() || isSelf) return;
+    if (!this.canManageMembers() || this.membershipBusy() || isSelf) return;
     if (!window.confirm(`¿Expulsar a @${member.username} del grupo?`)) return;
 
     this.startChange({ action: 'remove', userId: member.userId });
@@ -224,7 +242,7 @@ export class GroupMembers implements OnInit {
   }
 
   protected promoteMember(member: GroupMember) {
-    if (!this.canManageMembers() || this.memberChange() || member.role !== 'MEMBER') return;
+    if (!this.canManageMembers() || this.membershipBusy() || member.role !== 'MEMBER') return;
 
     this.startChange({ action: 'promote', userId: member.userId });
     this.api.promoteGroupMember(this.conversationId(), member.userId).pipe(
