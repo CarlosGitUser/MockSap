@@ -7,6 +7,7 @@ import type { GroupDetails } from '../../core/chat/chat-api';
 import { GroupMembers } from './group-members';
 
 const detailsUrl = '/api/conversations/group-1';
+const addUrl = detailsUrl + '/members';
 const joinedAt = '2026-11-20T20:00:00Z';
 const group: GroupDetails = {
   groupName: 'Equipo',
@@ -14,6 +15,15 @@ const group: GroupDetails = {
   members: [
     { userId: 'USER-1', username: 'ana', displayName: 'Ana Flores', avatarUrl: null, role: 'ADMIN', joinedAt },
     { userId: 'user-2', username: 'carlos', displayName: null, avatarUrl: null, role: 'MEMBER', joinedAt },
+  ],
+};
+const invitee = { id: 'user-3', username: 'carlota', displayName: 'Carlota' };
+const groupWithInvitee: GroupDetails = {
+  ...group,
+  members: [
+    ...group.members,
+    { userId: invitee.id, username: invitee.username, displayName: invitee.displayName,
+      avatarUrl: null, role: 'MEMBER', joinedAt },
   ],
 };
 
@@ -43,6 +53,32 @@ describe('GroupMembers', () => {
 
   function memberRows() {
     return [...panel.querySelectorAll('ul[aria-label="Integrantes del grupo"] li')];
+  }
+
+  function flushDetails(details = group) {
+    requests.expectOne({ method: 'GET', url: detailsUrl }).flush(details);
+    fixture.detectChanges();
+  }
+
+  function addButtons() {
+    return [...panel.querySelectorAll<HTMLButtonElement>('ul[aria-label="Usuarios disponibles"] button')];
+  }
+
+  async function searchForInvitee() {
+    await fixture.whenStable();
+    const input = panel.querySelector<HTMLInputElement>('#member-prefix')!;
+    input.value = '  car ';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    input.form!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    const lookup = requests.expectOne({ method: 'GET', url: '/api/users?search=car' });
+    lookup.flush([
+      { id: 'user-1', username: 'ana', displayName: 'Ana Flores' },
+      { id: 'user-2', username: 'carlos', displayName: null },
+      invitee,
+    ]);
+    fixture.detectChanges();
   }
 
   it.each([
@@ -94,5 +130,99 @@ describe('GroupMembers', () => {
     fixture.detectChanges();
     expect(memberRows()).toHaveLength(2);
     expect(panel.querySelector('strong')?.textContent).toBe('Administrador');
+  });
+
+  it('omits the invite form for a regular member', () => {
+    currentUserId.set('user-2');
+    flushDetails();
+    expect(panel.querySelector('strong')?.textContent).toBe('Miembro');
+    expect(panel.querySelector('form[aria-label="Agregar integrante"]')).toBeNull();
+    requests.expectNone((request) => request.url === '/api/users' || request.url === addUrl);
+  });
+
+  it('filters current members and reloads the authoritative role after one add request', async () => {
+    currentUserId.set('user-1');
+    flushDetails();
+    await searchForInvitee();
+    const [button] = addButtons();
+    expect(addButtons()).toHaveLength(1);
+    expect(button.textContent).toContain('@carlota');
+
+    button.click();
+    button.click();
+    const addition = requests.expectOne({ method: 'POST', url: addUrl });
+    expect(addition.request.body).toEqual({ username: 'carlota' });
+    fixture.detectChanges();
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toContain('Agregando');
+    requests.expectNone({ method: 'GET', url: detailsUrl });
+
+    addition.flush(invitee);
+    flushDetails(groupWithInvitee);
+    expect(memberRows()).toHaveLength(3);
+    expect(memberRows()[2].textContent).toContain('@carlota');
+    expect(memberRows()[2].lastElementChild?.textContent?.trim()).toBe('Miembro');
+    expect(addButtons()).toHaveLength(0);
+    expect(panel.querySelector('[role="status"]')?.textContent).toBe('Se agregó a @carlota.');
+  });
+
+  it('shows HTTP 409 and refreshes without duplicating a member added by another admin', async () => {
+    currentUserId.set('user-1');
+    flushDetails();
+    await searchForInvitee();
+    addButtons()[0].click();
+    requests.expectOne({ method: 'POST', url: addUrl }).flush(
+      { status: 409, message: 'El usuario ya es miembro de este grupo.' },
+      { status: 409, statusText: 'Conflict' },
+    );
+    flushDetails(groupWithInvitee);
+    expect(panel.querySelector('[role="alert"]')?.textContent).toBe('El usuario ya es miembro de este grupo.');
+    expect(memberRows().filter((row) => row.textContent?.includes('@carlota'))).toHaveLength(1);
+    expect(memberRows()).toHaveLength(3);
+    expect(addButtons()).toHaveLength(0);
+    expect(panel.textContent).not.toContain('Se agregó a @carlota');
+    requests.expectNone({ method: 'POST', url: addUrl });
+  });
+
+  it('hides the form if the server denies the add and the refreshed role is MEMBER', async () => {
+    currentUserId.set('user-1');
+    flushDetails();
+    await searchForInvitee();
+    addButtons()[0].click();
+    requests.expectOne({ method: 'POST', url: addUrl }).flush(
+      { status: 403, message: 'Solo un administrador puede realizar esta operación.' },
+      { status: 403, statusText: 'Forbidden' },
+    );
+    flushDetails({ ...group, members: [
+      { ...group.members[0], role: 'MEMBER' },
+      { ...group.members[1], role: 'ADMIN' },
+    ] });
+
+    expect(panel.querySelector('[role="alert"]')?.textContent).toContain('Solo un administrador');
+    expect(panel.querySelector('strong')?.textContent).toBe('Miembro');
+    expect(panel.querySelector('form[aria-label="Agregar integrante"]')).toBeNull();
+    expect(memberRows()).toHaveLength(2);
+  });
+
+  it('retries only the list request if it fails after a confirmed add', async () => {
+    currentUserId.set('user-1');
+    flushDetails();
+    await searchForInvitee();
+    addButtons()[0].click();
+    requests.expectOne({ method: 'POST', url: addUrl }).flush(invitee);
+    requests.expectOne({ method: 'GET', url: detailsUrl })
+      .flush(null, { status: 500, statusText: 'Server Error' });
+    fixture.detectChanges();
+    expect(panel.querySelector('[role="alert"]')?.textContent)
+      .toBe('Se agregó a @carlota, pero no se pudo actualizar la lista.');
+    expect(panel.querySelector('form[aria-label="Agregar integrante"]')).toBeNull();
+
+    panel.querySelector<HTMLButtonElement>('button')!.click();
+    requests.expectNone({ method: 'POST', url: addUrl });
+    flushDetails(groupWithInvitee);
+    expect(panel.querySelector('[role="alert"]')).toBeNull();
+    expect(memberRows().filter((row) => row.textContent?.includes('@carlota'))).toHaveLength(1);
+    expect(panel.querySelector('[role="status"]')?.textContent).toBe('Se agregó a @carlota.');
+    requests.expectNone({ method: 'POST', url: addUrl });
   });
 });

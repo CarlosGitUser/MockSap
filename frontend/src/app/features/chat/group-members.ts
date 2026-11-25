@@ -1,14 +1,18 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, input, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { FormsModule } from '@angular/forms';
 import { finalize } from 'rxjs';
-import { AuthService } from '../../core/auth/auth';
+import { AuthService, type User } from '../../core/auth/auth';
 import { ChatApi, type GroupDetails, type GroupMember } from '../../core/chat/chat-api';
 
 @Component({
   selector: 'app-group-members',
+  imports: [FormsModule],
   template: `
-    <section id="group-members-panel" aria-labelledby="group-members-title"
-      class="min-w-0 rounded-xl bg-canvas p-3 ring-1 ring-divider">
+    <section id="group-members-panel" aria-labelledby="group-members-title" tabindex="0"
+      class="min-w-0 max-h-[min(48dvh,24rem)] overflow-y-auto overscroll-contain rounded-xl bg-canvas p-3
+        ring-1 ring-divider">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 id="group-members-title" class="m-0 text-base font-semibold">Integrantes</h3>
         @if (currentRole(); as role) {
@@ -16,14 +20,61 @@ import { ChatApi, type GroupDetails, type GroupMember } from '../../core/chat/ch
         }
       </div>
 
+      @if (addError()) {
+        <p role="alert" class="mt-2 mb-0 text-sm">{{ addError() }}</p>
+      }
       @if (loading()) {
-        <p role="status" class="mt-2 mb-0 text-sm text-muted">Cargando integrantes…</p>
+        <p role="status" class="mt-2 mb-0 text-sm text-muted">{{
+          addedUsername() ? 'Actualizando integrantes…' : 'Cargando integrantes…'
+        }}</p>
       } @else if (loadError()) {
-        <p role="alert" class="mt-2 mb-2 text-sm">No se pudieron cargar los integrantes.</p>
+        <p role="alert" class="mt-2 mb-2 text-sm">{{
+          addedUsername() ? 'Se agregó a @' + addedUsername() + ', pero no se pudo actualizar la lista.'
+            : 'No se pudieron cargar los integrantes.'
+        }}</p>
         <button type="button" class="button-secondary text-sm" (click)="load()">Reintentar</button>
       } @else if (details(); as group) {
-        <ul aria-label="Integrantes del grupo" tabindex="0"
-          class="mt-2 mb-0 grid max-h-[min(28dvh,14rem)] list-none gap-1 overflow-y-auto overscroll-contain p-0">
+        @if (addedUsername(); as username) {
+          <p role="status" class="mt-2 mb-0 text-sm text-muted">Se agregó a @{{ username }}.</p>
+        }
+        @if (canAdd()) {
+          <form class="mt-2 grid gap-1" aria-label="Agregar integrante" (ngSubmit)="searchInvitees()">
+            <label for="member-prefix" class="text-sm font-medium">Agregar integrante por nombre de usuario</label>
+            <div class="flex min-w-0 gap-2">
+              <input id="member-prefix" name="memberPrefix" type="search" [(ngModel)]="prefix"
+                class="w-0 min-w-0 flex-1" autocomplete="off" [readOnly]="searching() || !!adding()">
+              <button type="submit" class="button-secondary text-sm"
+                [disabled]="!prefix.trim() || searching() || !!adding()">Buscar</button>
+            </div>
+          </form>
+          @if (searching()) {
+            <p role="status" class="mt-2 mb-0 text-sm text-muted">Buscando usuarios…</p>
+          } @else if (searchError()) {
+            <p role="alert" class="mt-2 mb-0 text-sm">{{ searchError() }}</p>
+          } @else if (availableUsers(); as users) {
+            @if (users.length) {
+              <ul aria-label="Usuarios disponibles" class="mt-2 mb-0 grid list-none gap-1 p-0">
+                @for (user of users; track user.id) {
+                  <li class="min-w-0">
+                    <button type="button" class="button-secondary flex w-full justify-between gap-2 text-left text-sm"
+                      [disabled]="!!adding()" (click)="addMember(user)">
+                      <span class="min-w-0">
+                        @if (user.displayName; as name) {
+                          <span class="block truncate">{{ name }}</span>
+                        }
+                        <span class="block truncate text-xs text-muted">{{ '@' + user.username }}</span>
+                      </span>
+                      <span class="shrink-0">{{ adding() === user.id ? 'Agregando…' : 'Agregar' }}</span>
+                    </button>
+                  </li>
+                }
+              </ul>
+            } @else {
+              <p role="status" class="mt-2 mb-0 text-sm text-muted">No hay usuarios disponibles para agregar.</p>
+            }
+          }
+        }
+        <ul aria-label="Integrantes del grupo" class="mt-2 mb-0 grid list-none gap-1 p-0">
           @for (member of group.members; track member.userId) {
             @let displayName = member.displayName?.trim();
             <li class="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-surface px-3 py-2">
@@ -53,14 +104,27 @@ export class GroupMembers implements OnInit {
   private readonly api = inject(ChatApi);
   private readonly auth = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly searchResults = signal<User[] | null>(null);
+  protected prefix = '';
   protected readonly details = signal<GroupDetails | null>(null);
   protected readonly loading = signal(false);
   protected readonly loadError = signal(false);
+  protected readonly searching = signal(false);
+  protected readonly searchError = signal('');
+  protected readonly adding = signal<string | null>(null);
+  protected readonly addedUsername = signal<string | null>(null);
+  protected readonly addError = signal('');
   protected readonly currentMember = computed(() => {
     const userId = this.auth.currentUserId();
     return this.details()?.members.find((member) => member.userId.toLowerCase() === userId);
   });
   protected readonly currentRole = computed(() => this.currentMember()?.role);
+  protected readonly canAdd = computed(() => this.currentRole() === 'ADMIN' && !this.loading());
+  protected readonly availableUsers = computed(() => {
+    const members = this.details()?.members ?? [];
+    const memberIds = new Set(members.map((member) => member.userId.toLowerCase()));
+    return this.searchResults()?.filter((user) => !memberIds.has(user.id.toLowerCase()));
+  });
 
   ngOnInit() {
     this.load();
@@ -79,6 +143,49 @@ export class GroupMembers implements OnInit {
       error: () => {
         this.details.set(null);
         this.loadError.set(true);
+      },
+    });
+  }
+
+  protected searchInvitees() {
+    const prefix = this.prefix.trim();
+    if (!this.canAdd() || !prefix || this.searching() || this.adding()) return;
+
+    this.searching.set(true);
+    this.searchError.set('');
+    this.searchResults.set(null);
+    this.addedUsername.set(null);
+    this.addError.set('');
+    this.api.searchUsers(prefix).pipe(
+      takeUntilDestroyed(this.destroyRef),
+      finalize(() => this.searching.set(false)),
+    ).subscribe({
+      next: (users) => this.searchResults.set(users),
+      error: () => this.searchError.set('No se pudo buscar usuarios. Vuelve a intentarlo.'),
+    });
+  }
+
+  protected addMember(user: User) {
+    if (!this.canAdd() || this.adding() || !this.availableUsers()?.some((candidate) => candidate.id === user.id)) return;
+
+    this.adding.set(user.id);
+    this.addedUsername.set(null);
+    this.addError.set('');
+    this.api.addGroupMember(this.conversationId(), user.username).pipe(
+      takeUntilDestroyed(this.destroyRef),
+      finalize(() => this.adding.set(null)),
+    ).subscribe({
+      next: ({ username }) => {
+        this.addedUsername.set(username);
+        this.load();
+      },
+      error: (error: unknown) => {
+        const response = error instanceof HttpErrorResponse ? error : null;
+        const message: unknown = response?.error?.message;
+        this.addError.set(typeof message === 'string' && message.trim()
+          ? message.trim()
+          : 'No se pudo agregar al integrante.');
+        if (response && [403, 404, 409].includes(response.status)) this.load();
       },
     });
   }
