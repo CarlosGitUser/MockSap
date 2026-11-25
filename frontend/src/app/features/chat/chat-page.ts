@@ -7,6 +7,7 @@ import { ChatApi } from '../../core/chat/chat-api';
 import type { Conversation, Message } from '../../core/chat/chat-api';
 import { avatarInitials } from '../../shared/avatar-initials';
 import { GroupCreate } from './group-create';
+import { GroupMembers } from './group-members';
 
 interface MessageHistoryState {
   loaded: boolean;
@@ -26,7 +27,7 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
 
 @Component({
   selector: 'app-chat-page',
-  imports: [FormsModule, RouterLink, GroupCreate],
+  imports: [FormsModule, RouterLink, GroupCreate, GroupMembers],
   template: `
     <header class="mb-3 shrink-0 items-center justify-between gap-4 md:flex"
       [class.flex]="!selected()" [class.hidden]="!!selected()">
@@ -144,7 +145,16 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
             <button type="button" class="button-secondary md:hidden" (click)="backToChats()">
               Volver a chats
             </button>
+            @if (conversation.type === 'GROUP') {
+              <button type="button" class="button-secondary"
+                [attr.aria-expanded]="groupMembersOpen()"
+                [attr.aria-controls]="groupMembersOpen() ? 'group-members-panel' : null"
+                (click)="groupMembersOpen.set(!groupMembersOpen())">Integrantes</button>
+            }
           </header>
+          @if (conversation.type === 'GROUP' && groupMembersOpen()) {
+            <app-group-members class="mb-2 block min-w-0 shrink-0" [conversationId]="conversation.id" />
+          }
           <div #historyViewport class="chat-history min-h-0 flex-1 overflow-y-auto px-1 py-1"
             role="region" aria-label="Historial de mensajes" tabindex="0">
             @if (history()[conversation.id]; as state) {
@@ -378,6 +388,7 @@ export class ChatPage {
   protected readonly searchError = signal('');
   protected readonly groupFormOpen = signal(false);
   protected readonly pendingGroupId = signal<string | null>(null);
+  protected readonly groupMembersOpen = signal(false);
   protected readonly drafts = signal<Partial<Record<string, string>>>({});
   protected readonly messages = signal<Partial<Record<string, Message[]>>>({});
   protected readonly history = signal<Partial<Record<string, MessageHistoryState>>>({});
@@ -471,6 +482,7 @@ export class ChatPage {
   protected selectConversation(conversationId: string, trigger: HTMLButtonElement) {
     const changed = this.selectedId() !== conversationId;
     this.conversationTrigger = trigger;
+    if (changed) this.groupMembersOpen.set(false);
     this.selectedId.set(conversationId);
     if (!this.history()[conversationId]?.loaded) {
       void this.loadHistory(conversationId);
@@ -488,6 +500,7 @@ export class ChatPage {
   protected backToChats() {
     const trigger = this.conversationTrigger;
     this.conversationTrigger = null;
+    this.groupMembersOpen.set(false);
     this.selectedId.set(null);
 
     afterNextRender(() => {

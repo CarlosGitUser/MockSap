@@ -5,7 +5,7 @@ import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { routes } from '../../app.routes';
 import { AuthService, authInterceptor } from '../../core/auth/auth';
-import type { Conversation, CreateGroupResponse } from '../../core/chat/chat-api';
+import type { Conversation, CreateGroupResponse, GroupDetails } from '../../core/chat/chat-api';
 import { ChatPage } from './chat-page';
 
 const user = { id: 'user-1', username: 'ana', displayName: 'Ana' };
@@ -330,6 +330,108 @@ describe('Chat routes', () => {
     expect(page.querySelector('#group-creator')).toBeNull();
     expect(document.activeElement).toBe(trigger);
     requests.expectNone('/api/conversations/group');
+  });
+
+  function membersButton(page: HTMLElement) {
+    return page.querySelector<HTMLButtonElement>('section[aria-live] header button[aria-expanded]');
+  }
+
+  it('opens and refreshes the members panel on demand from the group header', async () => {
+    await restoreSession(currentUserToken);
+    const harness = await RouterTestingHarness.create('/chat');
+    requests.expectOne('/api/conversations').flush([createdGroup]);
+    const page = await render(harness);
+    page.querySelector<HTMLButtonElement>('ul[aria-labelledby="conversations-title"] button')!.click();
+    flushEmptyHistory(createdGroup.id);
+    await render(harness);
+
+    const url = '/api/conversations/group-1';
+    const button = membersButton(page)!;
+    expect(button.textContent).toBe('Integrantes');
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    requests.expectNone(url);
+    button.click();
+    await render(harness);
+    const request = requests.expectOne({ method: 'GET', url });
+    expect(request.request.headers.get('Authorization')).toBe(`Bearer ${currentUserToken}`);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(button.getAttribute('aria-controls')).toBe('group-members-panel');
+    const details: GroupDetails = {
+      groupName: createdGroup.name,
+      avatarUrl: null,
+      members: [{
+        userId: currentUserId,
+        username: 'sofia',
+        displayName: 'Sofía',
+        avatarUrl: null,
+        role: 'MEMBER',
+        joinedAt: createdGroup.createdAt,
+      }],
+    };
+    request.flush(details);
+    await render(harness);
+    const panel = page.querySelector('#group-members-panel')!;
+    expect(panel.querySelector('li')?.textContent).toContain('Sofía');
+    expect(panel.querySelector('li')?.textContent).toContain('(Tú)');
+    expect(panel.querySelector('strong')?.textContent).toBe('Miembro');
+
+    button.click();
+    await render(harness);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(page.querySelector('#group-members-panel')).toBeNull();
+    button.click();
+    await render(harness);
+    requests.expectOne({ method: 'GET', url }).flush(details);
+  });
+
+  it('keeps the members panel and lookup out of direct conversations', async () => {
+    const { page } = await openComposer();
+    expect(membersButton(page)).toBeNull();
+    expect(page.querySelector('#group-members-panel')).toBeNull();
+    requests.expectNone('/api/conversations/direct-1');
+  });
+
+  it('cancels the previous group lookup and only displays the selected group members', async () => {
+    await restoreSession(currentUserToken);
+    const harness = await RouterTestingHarness.create('/chat');
+    const otherGroup: Conversation = { ...createdGroup, id: 'group-2', name: 'Proyecto' };
+    requests.expectOne('/api/conversations').flush([createdGroup, otherGroup]);
+    const page = await render(harness);
+    const chats = page.querySelectorAll<HTMLButtonElement>('ul[aria-labelledby="conversations-title"] button');
+    chats[0].click();
+    flushEmptyHistory(createdGroup.id);
+    await render(harness);
+    membersButton(page)!.click();
+    await render(harness);
+    const pending = requests.expectOne({ method: 'GET', url: '/api/conversations/group-1' });
+
+    chats[1].click();
+    flushEmptyHistory(otherGroup.id);
+    await render(harness);
+    expect(pending.cancelled).toBe(true);
+    expect(membersButton(page)?.getAttribute('aria-expanded')).toBe('false');
+    expect(page.querySelector('#group-members-panel')).toBeNull();
+    requests.expectNone('/api/conversations/group-2');
+
+    membersButton(page)!.click();
+    await render(harness);
+    const details: GroupDetails = {
+      groupName: otherGroup.name,
+      avatarUrl: null,
+      members: [{
+        userId: currentUserId,
+        username: 'sofia',
+        displayName: 'Sofía',
+        avatarUrl: null,
+        role: 'ADMIN',
+        joinedAt: otherGroup.createdAt,
+      }],
+    };
+    requests.expectOne({ method: 'GET', url: '/api/conversations/group-2' }).flush(details);
+    await render(harness);
+    expect(page.querySelector('section[aria-live] h2')?.textContent).toBe('Proyecto');
+    expect(page.querySelector('#group-members-panel li')?.textContent).toContain('Sofía');
+    expect(page.querySelector('#group-members-panel strong')?.textContent).toBe('Administrador');
   });
 
   it('shows loading and errors, retries the conversation list, and distinguishes empty search results', async () => {
