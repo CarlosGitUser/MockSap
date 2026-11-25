@@ -8,6 +8,7 @@ import { GroupMembers } from './group-members';
 
 const detailsUrl = '/api/conversations/group-1';
 const addUrl = detailsUrl + '/members';
+const removeUrl = addUrl + '/user-2';
 const joinedAt = '2026-11-20T20:00:00Z';
 const group: GroupDetails = {
   groupName: 'Equipo',
@@ -49,7 +50,10 @@ describe('GroupMembers', () => {
     panel = fixture.nativeElement;
   });
 
-  afterEach(() => requests.verify());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    requests.verify();
+  });
 
   function memberRows() {
     return [...panel.querySelectorAll('ul[aria-label="Integrantes del grupo"] li')];
@@ -62,6 +66,10 @@ describe('GroupMembers', () => {
 
   function addButtons() {
     return [...panel.querySelectorAll<HTMLButtonElement>('ul[aria-label="Usuarios disponibles"] button')];
+  }
+
+  function removeButton(username: string) {
+    return panel.querySelector<HTMLButtonElement>(`button[aria-label="Expulsar a @${username}"]`);
   }
 
   async function searchForInvitee() {
@@ -224,5 +232,101 @@ describe('GroupMembers', () => {
     expect(memberRows().filter((row) => row.textContent?.includes('@carlota'))).toHaveLength(1);
     expect(panel.querySelector('[role="status"]')?.textContent).toBe('Se agregó a @carlota.');
     requests.expectNone({ method: 'POST', url: addUrl });
+  });
+
+  it('offers expulsion only to an admin and only on other members', () => {
+    currentUserId.set('user-1');
+    flushDetails();
+    expect(removeButton('ana')).toBeNull();
+    expect(removeButton('carlos')).not.toBeNull();
+
+    currentUserId.set('user-2');
+    fixture.detectChanges();
+    expect(removeButton('ana')).toBeNull();
+    expect(removeButton('carlos')).toBeNull();
+    requests.expectNone({ method: 'DELETE', url: removeUrl });
+  });
+
+  it('names the target and keeps all members when the admin cancels', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    currentUserId.set('user-1');
+    flushDetails();
+    removeButton('carlos')!.click();
+    fixture.detectChanges();
+
+    expect(confirm).toHaveBeenCalledExactlyOnceWith('¿Expulsar a @carlos del grupo?');
+    requests.expectNone({ method: 'DELETE', url: removeUrl });
+    requests.expectNone({ method: 'GET', url: detailsUrl });
+    expect(memberRows()).toHaveLength(2);
+    expect(memberRows()[1].textContent).toContain('@carlos');
+  });
+
+  it('reloads the member list after a single confirmed HTTP 204 expulsion', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    currentUserId.set('user-1');
+    flushDetails();
+    const button = removeButton('carlos')!;
+    button.click();
+    button.click();
+    const removal = requests.expectOne({ method: 'DELETE', url: removeUrl });
+    fixture.detectChanges();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toContain('Expulsando');
+    expect(memberRows()).toHaveLength(2);
+    requests.expectNone({ method: 'GET', url: detailsUrl });
+
+    removal.flush(null, { status: 204, statusText: 'No Content' });
+    flushDetails({ ...group, members: [group.members[0]] });
+    expect(memberRows()).toHaveLength(1);
+    expect(memberRows()[0].textContent).toContain('@ana');
+    expect(removeButton('carlos')).toBeNull();
+    expect(panel.querySelector('[role="status"]')?.textContent).toBe('Se expulsó a @carlos.');
+  });
+
+  it('keeps the target row if the server denies the expulsion, then refreshes permissions', () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    currentUserId.set('user-1');
+    flushDetails();
+    removeButton('carlos')!.click();
+    requests.expectOne({ method: 'DELETE', url: removeUrl }).flush(
+      { status: 403, message: 'Solo un administrador puede realizar esta operación.' },
+      { status: 403, statusText: 'Forbidden' },
+    );
+    fixture.detectChanges();
+    expect(panel.querySelector('[role="alert"]')?.textContent).toContain('Solo un administrador');
+    expect(memberRows()[1].textContent).toContain('@carlos');
+    expect(removeButton('carlos')).toBeNull();
+
+    flushDetails({ ...group, members: [
+      { ...group.members[0], role: 'MEMBER' },
+      { ...group.members[1], role: 'ADMIN' },
+    ] });
+    expect(memberRows()).toHaveLength(2);
+    expect(memberRows()[1].textContent).toContain('@carlos');
+    expect(panel.querySelector('strong')?.textContent).toBe('Miembro');
+    expect(removeButton('carlos')).toBeNull();
+    expect(panel.textContent).not.toContain('Se expulsó');
+  });
+
+  it('retries only the list if reloading fails after a confirmed expulsion', () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    currentUserId.set('user-1');
+    flushDetails();
+    removeButton('carlos')!.click();
+    requests.expectOne({ method: 'DELETE', url: removeUrl })
+      .flush(null, { status: 204, statusText: 'No Content' });
+    requests.expectOne({ method: 'GET', url: detailsUrl })
+      .flush(null, { status: 500, statusText: 'Server Error' });
+    fixture.detectChanges();
+    expect(panel.querySelector('[role="alert"]')?.textContent)
+      .toBe('Se expulsó a @carlos, pero no se pudo actualizar la lista.');
+
+    panel.querySelector<HTMLButtonElement>('button')!.click();
+    requests.expectNone({ method: 'DELETE', url: removeUrl });
+    flushDetails({ ...group, members: [group.members[0]] });
+    expect(memberRows()).toHaveLength(1);
+    expect(panel.querySelector('[role="alert"]')).toBeNull();
+    requests.expectNone({ method: 'DELETE', url: removeUrl });
   });
 });

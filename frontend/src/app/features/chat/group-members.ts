@@ -6,6 +6,11 @@ import { finalize } from 'rxjs';
 import { AuthService, type User } from '../../core/auth/auth';
 import { ChatApi, type GroupDetails, type GroupMember } from '../../core/chat/chat-api';
 
+interface MembershipChange {
+  action: 'add' | 'remove';
+  userId: string;
+}
+
 @Component({
   selector: 'app-group-members',
   imports: [FormsModule],
@@ -20,31 +25,32 @@ import { ChatApi, type GroupDetails, type GroupMember } from '../../core/chat/ch
         }
       </div>
 
-      @if (addError()) {
-        <p role="alert" class="mt-2 mb-0 text-sm">{{ addError() }}</p>
+      @if (changeError()) {
+        <p role="alert" class="mt-2 mb-0 text-sm">{{ changeError() }}</p>
       }
       @if (loading()) {
         <p role="status" class="mt-2 mb-0 text-sm text-muted">{{
-          addedUsername() ? 'Actualizando integrantes…' : 'Cargando integrantes…'
+          confirmedChange() ? 'Actualizando integrantes…' : 'Cargando integrantes…'
         }}</p>
       } @else if (loadError()) {
         <p role="alert" class="mt-2 mb-2 text-sm">{{
-          addedUsername() ? 'Se agregó a @' + addedUsername() + ', pero no se pudo actualizar la lista.'
+          confirmedChange() ? confirmedChange() + ', pero no se pudo actualizar la lista.'
             : 'No se pudieron cargar los integrantes.'
         }}</p>
         <button type="button" class="button-secondary text-sm" (click)="load()">Reintentar</button>
-      } @else if (details(); as group) {
-        @if (addedUsername(); as username) {
-          <p role="status" class="mt-2 mb-0 text-sm text-muted">Se agregó a @{{ username }}.</p>
-        }
-        @if (canAdd()) {
+      } @else if (confirmedChange(); as message) {
+        <p role="status" class="mt-2 mb-0 text-sm text-muted">{{ message }}.</p>
+      }
+      @if (details(); as group) {
+        @let pending = memberChange();
+        @if (canManageMembers()) {
           <form class="mt-2 grid gap-1" aria-label="Agregar integrante" (ngSubmit)="searchInvitees()">
             <label for="member-prefix" class="text-sm font-medium">Agregar integrante por nombre de usuario</label>
             <div class="flex min-w-0 gap-2">
               <input id="member-prefix" name="memberPrefix" type="search" [(ngModel)]="prefix"
-                class="w-0 min-w-0 flex-1" autocomplete="off" [readOnly]="searching() || !!adding()">
+                class="w-0 min-w-0 flex-1" autocomplete="off" [readOnly]="searching() || !!pending">
               <button type="submit" class="button-secondary text-sm"
-                [disabled]="!prefix.trim() || searching() || !!adding()">Buscar</button>
+                [disabled]="!prefix.trim() || searching() || !!pending">Buscar</button>
             </div>
           </form>
           @if (searching()) {
@@ -57,14 +63,16 @@ import { ChatApi, type GroupDetails, type GroupMember } from '../../core/chat/ch
                 @for (user of users; track user.id) {
                   <li class="min-w-0">
                     <button type="button" class="button-secondary flex w-full justify-between gap-2 text-left text-sm"
-                      [disabled]="!!adding()" (click)="addMember(user)">
+                      [disabled]="!!pending" (click)="addMember(user)">
                       <span class="min-w-0">
                         @if (user.displayName; as name) {
                           <span class="block truncate">{{ name }}</span>
                         }
                         <span class="block truncate text-xs text-muted">{{ '@' + user.username }}</span>
                       </span>
-                      <span class="shrink-0">{{ adding() === user.id ? 'Agregando…' : 'Agregar' }}</span>
+                      <span class="shrink-0">{{
+                        pending && pending.action === 'add' && pending.userId === user.id ? 'Agregando…' : 'Agregar'
+                      }}</span>
                     </button>
                   </li>
                 }
@@ -77,8 +85,8 @@ import { ChatApi, type GroupDetails, type GroupMember } from '../../core/chat/ch
         <ul aria-label="Integrantes del grupo" class="mt-2 mb-0 grid list-none gap-1 p-0">
           @for (member of group.members; track member.userId) {
             @let displayName = member.displayName?.trim();
-            <li class="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-surface px-3 py-2">
-              <div class="min-w-0 wrap-break-word">
+            <li class="flex min-w-0 flex-wrap items-center gap-2 rounded-lg bg-surface px-3 py-2">
+              <div class="min-w-0 flex-1 wrap-break-word">
                 <span class="block text-sm font-semibold">
                   {{ displayName || '@' + member.username }}
                   @if (member === currentMember()) {
@@ -89,6 +97,14 @@ import { ChatApi, type GroupDetails, type GroupMember } from '../../core/chat/ch
                   <span class="block text-xs text-muted">{{ '@' + member.username }}</span>
                 }
               </div>
+              @if (canManageMembers() && member !== currentMember()) {
+                <button type="button" class="button-secondary shrink-0 text-xs"
+                  [attr.aria-label]="'Expulsar a @' + member.username"
+                  [disabled]="!!pending" (click)="removeMember(member)">{{
+                    pending && pending.action === 'remove' && pending.userId === member.userId
+                      ? 'Expulsando…' : 'Expulsar'
+                  }}</button>
+              }
               <span class="shrink-0 rounded-full bg-accent-soft px-2 py-1 text-xs font-medium text-accent-hover">
                 {{ roleLabel(member.role) }}
               </span>
@@ -111,15 +127,17 @@ export class GroupMembers implements OnInit {
   protected readonly loadError = signal(false);
   protected readonly searching = signal(false);
   protected readonly searchError = signal('');
-  protected readonly adding = signal<string | null>(null);
-  protected readonly addedUsername = signal<string | null>(null);
-  protected readonly addError = signal('');
+  protected readonly memberChange = signal<MembershipChange | null>(null);
+  protected readonly confirmedChange = signal('');
+  protected readonly changeError = signal('');
   protected readonly currentMember = computed(() => {
     const userId = this.auth.currentUserId();
     return this.details()?.members.find((member) => member.userId.toLowerCase() === userId);
   });
   protected readonly currentRole = computed(() => this.currentMember()?.role);
-  protected readonly canAdd = computed(() => this.currentRole() === 'ADMIN' && !this.loading());
+  protected readonly canManageMembers = computed(() =>
+    this.currentRole() === 'ADMIN' && !this.loading() && !this.loadError(),
+  );
   protected readonly availableUsers = computed(() => {
     const members = this.details()?.members ?? [];
     const memberIds = new Set(members.map((member) => member.userId.toLowerCase()));
@@ -140,8 +158,9 @@ export class GroupMembers implements OnInit {
       finalize(() => this.loading.set(false)),
     ).subscribe({
       next: (details) => this.details.set(details),
-      error: () => {
-        this.details.set(null);
+      error: (error: unknown) => {
+        const status = error instanceof HttpErrorResponse ? error.status : null;
+        if (status === 403 || status === 404 || this.confirmedChange()) this.details.set(null);
         this.loadError.set(true);
       },
     });
@@ -149,13 +168,13 @@ export class GroupMembers implements OnInit {
 
   protected searchInvitees() {
     const prefix = this.prefix.trim();
-    if (!this.canAdd() || !prefix || this.searching() || this.adding()) return;
+    if (!this.canManageMembers() || !prefix || this.searching() || this.memberChange()) return;
 
     this.searching.set(true);
     this.searchError.set('');
     this.searchResults.set(null);
-    this.addedUsername.set(null);
-    this.addError.set('');
+    this.confirmedChange.set('');
+    this.changeError.set('');
     this.api.searchUsers(prefix).pipe(
       takeUntilDestroyed(this.destroyRef),
       finalize(() => this.searching.set(false)),
@@ -166,31 +185,53 @@ export class GroupMembers implements OnInit {
   }
 
   protected addMember(user: User) {
-    if (!this.canAdd() || this.adding() || !this.availableUsers()?.some((candidate) => candidate.id === user.id)) return;
+    const eligible = this.availableUsers()?.some((candidate) => candidate.id === user.id);
+    if (!this.canManageMembers() || this.memberChange() || !eligible) return;
 
-    this.adding.set(user.id);
-    this.addedUsername.set(null);
-    this.addError.set('');
+    this.startChange({ action: 'add', userId: user.id });
     this.api.addGroupMember(this.conversationId(), user.username).pipe(
       takeUntilDestroyed(this.destroyRef),
-      finalize(() => this.adding.set(null)),
+      finalize(() => this.memberChange.set(null)),
     ).subscribe({
-      next: ({ username }) => {
-        this.addedUsername.set(username);
-        this.load();
-      },
-      error: (error: unknown) => {
-        const response = error instanceof HttpErrorResponse ? error : null;
-        const message: unknown = response?.error?.message;
-        this.addError.set(typeof message === 'string' && message.trim()
-          ? message.trim()
-          : 'No se pudo agregar al integrante.');
-        if (response && [403, 404, 409].includes(response.status)) this.load();
-      },
+      next: ({ username }) => this.finishChange(`Se agregó a @${username}`),
+      error: (error: unknown) => this.handleChangeError(error, 'No se pudo agregar al integrante.'),
+    });
+  }
+
+  protected removeMember(member: GroupMember) {
+    const isSelf = member.userId.toLowerCase() === this.auth.currentUserId();
+    if (!this.canManageMembers() || this.memberChange() || isSelf) return;
+    if (!window.confirm(`¿Expulsar a @${member.username} del grupo?`)) return;
+
+    this.startChange({ action: 'remove', userId: member.userId });
+    this.api.removeGroupMember(this.conversationId(), member.userId).pipe(
+      takeUntilDestroyed(this.destroyRef),
+      finalize(() => this.memberChange.set(null)),
+    ).subscribe({
+      next: () => this.finishChange(`Se expulsó a @${member.username}`),
+      error: (error: unknown) => this.handleChangeError(error, 'No se pudo expulsar al integrante.'),
     });
   }
 
   protected roleLabel(role: GroupMember['role']) {
     return role === 'ADMIN' ? 'Administrador' : 'Miembro';
+  }
+
+  private startChange(change: MembershipChange) {
+    this.memberChange.set(change);
+    this.confirmedChange.set('');
+    this.changeError.set('');
+  }
+
+  private finishChange(message: string) {
+    this.confirmedChange.set(message);
+    this.load();
+  }
+
+  private handleChangeError(error: unknown, fallback: string) {
+    const response = error instanceof HttpErrorResponse ? error : null;
+    const message: unknown = response?.error?.message;
+    this.changeError.set(typeof message === 'string' && message.trim() ? message.trim() : fallback);
+    if (response && [403, 404, 409].includes(response.status)) this.load();
   }
 }
