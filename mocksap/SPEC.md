@@ -270,7 +270,7 @@ set as an `httpOnly` cookie by the server and never appears in JS-readable respo
 ### Groups (subset of conversations)
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/api/conversations/{id}/members` | `{username}` — ADMIN only |
+| POST | `/api/conversations/{id}/members` | `{username}` — ADMIN only. Returns 200 with the added user or 409 if already a member |
 | DELETE | `/api/conversations/{id}/members/{userId}` | ADMIN, or self-leave. Returns 204 on success or 409 if the last administrator would leave |
 | PUT | `/api/conversations/{id}/members/{userId}/admin` | ADMIN only. Promotes an existing member. Returns 204 even if the member is already an admin |
 | PATCH | `/api/conversations/{id}` | rename / change avatar — ADMIN |

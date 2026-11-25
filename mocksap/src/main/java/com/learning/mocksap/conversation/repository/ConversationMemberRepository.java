@@ -15,6 +15,9 @@ import java.util.UUID;
 public interface ConversationMemberRepository extends JpaRepository<ConversationMemberEntity, UUID> {
     Optional<ConversationMemberEntity> findByConversation_idAndMember_Id(
             UUID conversationId, UUID userId);
+
+    boolean existsByConversation_IdAndMember_Id(UUID conversationId, UUID userId);
+
     @Query("""
     select m from ConversationMemberEntity m
     left join fetch m.member

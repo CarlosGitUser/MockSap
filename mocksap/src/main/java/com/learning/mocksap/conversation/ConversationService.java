@@ -5,6 +5,7 @@ import com.learning.mocksap.common.exceptions.ResourceNotFoundException;
 import com.learning.mocksap.common.exceptions.SelfConversationException;
 import com.learning.mocksap.common.helper.ConversationAccessService;
 import com.learning.mocksap.common.helper.ConversationUtilities;
+import com.learning.mocksap.conversation.dto.request.AddMemberRequest;
 import com.learning.mocksap.conversation.dto.request.CreateDirectConversationRequest;
 import com.learning.mocksap.conversation.dto.request.CreateGroupRequest;
 import com.learning.mocksap.conversation.dto.response.*;
@@ -21,6 +22,7 @@ import com.learning.mocksap.message.dto.request.SendMessageRequest;
 import com.learning.mocksap.message.dto.response.MessageResponse;
 import com.learning.mocksap.user.UserEntity;
 import com.learning.mocksap.user.UserRepository;
+import com.learning.mocksap.user.dto.UserDto;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -204,6 +206,23 @@ public class ConversationService {
         requireTargetMember(conversationId, targetUserId).promoteToAdmin();
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public UserDto addMember(UUID actorId, UUID conversationId, AddMemberRequest request) {
+        ConversationEntity conversation = lockConversationForMember(conversationId, actorId);
+        conversationAccessService.requireAdmin(conversationId, actorId);
+        requireGroup(conversation);
+
+        String username = request.username().trim().toLowerCase(Locale.ROOT);
+        UserEntity newMember = userRepository.findByUsername(username)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado."));
+        if (conversationMemberRepository.existsByConversation_IdAndMember_Id(conversationId, newMember.getId())) {
+            throw new ApiException(HttpStatus.CONFLICT, "El usuario ya es miembro de este grupo.");
+        }
+
+        conversation.addMember(newMember, ConversationRole.MEMBER);
+        return UserDto.fromEntity(newMember);
+    }
+
     private ConversationEntity lockConversationForMember(UUID conversationId, UUID actorId) {
         return conversationRepository.findForMembershipUpdate(conversationId, actorId)
                 .orElseThrow(() -> new ResourceNotFoundException("Conversacion no encontrada"));
@@ -219,4 +238,5 @@ public class ConversationService {
         return conversationMemberRepository.findByConversation_idAndMember_Id(conversationId, targetUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("El usuario no es miembro de este grupo."));
     }
+
 }

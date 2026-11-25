@@ -1,5 +1,6 @@
 package com.learning.mocksap.conversation;
 
+import com.learning.mocksap.conversation.dto.request.AddMemberRequest;
 import com.learning.mocksap.conversation.dto.request.CreateDirectConversationRequest;
 import com.learning.mocksap.conversation.dto.request.CreateGroupRequest;
 import com.learning.mocksap.conversation.dto.response.*;
@@ -7,6 +8,7 @@ import com.learning.mocksap.message.MessageService;
 import com.learning.mocksap.message.dto.request.SendMessageRequest;
 import com.learning.mocksap.message.dto.response.MessageHistoryResponse;
 import com.learning.mocksap.message.dto.response.MessageResponse;
+import com.learning.mocksap.user.dto.UserDto;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -91,6 +93,16 @@ public class ConversationController {
 
 		MessageResponse response = service.sendMessage(conversationId, actorId, message);
 		return ResponseEntity.status(HttpStatus.CREATED).body(response);
+	}
+
+	@PostMapping("/{id}/members")
+	public ResponseEntity<UserDto> addMember(
+			@AuthenticationPrincipal UUID actorId,
+			@PathVariable("id") UUID conversationId,
+			@Valid @RequestBody AddMemberRequest request
+			){
+		UserDto response = service.addMember(actorId, conversationId, request);
+		return ResponseEntity.ok(response);
 	}
 
     @DeleteMapping("/{id}/members/{userId}")
