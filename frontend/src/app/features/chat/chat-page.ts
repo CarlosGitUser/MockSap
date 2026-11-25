@@ -6,6 +6,7 @@ import { AuthService, type User } from '../../core/auth/auth';
 import { ChatApi } from '../../core/chat/chat-api';
 import type { Conversation, Message } from '../../core/chat/chat-api';
 import { avatarInitials } from '../../shared/avatar-initials';
+import { GroupCreate } from './group-create';
 
 interface MessageHistoryState {
   loaded: boolean;
@@ -25,7 +26,7 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
 
 @Component({
   selector: 'app-chat-page',
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, GroupCreate],
   template: `
     <header class="mb-3 shrink-0 items-center justify-between gap-4 md:flex"
       [class.flex]="!selected()" [class.hidden]="!!selected()">
@@ -41,6 +42,16 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
         rounded-2xl bg-surface p-3 ring-1 ring-divider md:grid"
         aria-label="Conversaciones y búsqueda"
         [class.grid]="!selected()" [class.hidden]="!!selected()">
+        <button #groupCreateButton type="button" class="mb-3 justify-self-start"
+          [attr.aria-expanded]="groupFormOpen()"
+          [attr.aria-controls]="groupFormOpen() ? 'group-creator' : null"
+          [disabled]="groupFormOpen() || !!pendingGroupId()"
+          (click)="groupFormOpen.set(true)">Nuevo grupo</button>
+        @if (groupFormOpen()) {
+          <app-group-create class="mb-3 block" (created)="openCreatedGroup($event)"
+            (cancelled)="closeGroupForm()" />
+        }
+
         <section class="min-w-0 bg-accent-subtle p-3" aria-labelledby="search-title">
           <h2 id="search-title" class="mt-0 mb-3 text-base font-semibold">Buscar usuarios</h2>
           <form class="grid gap-2" (ngSubmit)="search()">
@@ -86,10 +97,15 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
         <section class="mt-5 min-w-0 p-0" aria-labelledby="conversations-title">
           <h2 id="conversations-title" class="mt-0 mb-2 px-2 text-base font-semibold">Conversaciones</h2>
           @if (loading()) {
-            <p role="status" class="m-0 px-2 py-3 text-sm text-muted">Cargando conversaciones…</p>
+            <p role="status" class="m-0 px-2 py-3 text-sm text-muted">{{
+              pendingGroupId() ? 'Abriendo el grupo…' : 'Cargando conversaciones…'
+            }}</p>
           } @else if (listError()) {
             <div class="rounded-xl bg-danger-soft p-3">
-              <p role="alert" class="mt-0 mb-2 text-sm">No se pudieron cargar las conversaciones.</p>
+              <p role="alert" class="mt-0 mb-2 text-sm">{{
+                pendingGroupId() ? 'El grupo se creó, pero no se pudo abrir. Reintenta cargar la lista.'
+                  : 'No se pudieron cargar las conversaciones.'
+              }}</p>
               <button type="button" class="button-secondary" (click)="loadConversations()">Reintentar</button>
             </div>
           } @else if (!conversations().length) {
@@ -345,7 +361,9 @@ export class ChatPage {
   private readonly chatsHeading = viewChild.required<ElementRef<HTMLHeadingElement>>('chatsHeading');
   private readonly conversationHeading = viewChild<ElementRef<HTMLHeadingElement>>('conversationHeading');
   private readonly historyViewport = viewChild<ElementRef<HTMLDivElement>>('historyViewport');
+  private readonly groupCreateButton = viewChild.required<ElementRef<HTMLButtonElement>>('groupCreateButton');
   private conversationTrigger: HTMLButtonElement | null = null;
+  private conversationsRequest = 0;
   protected prefix = '';
   protected readonly conversations = signal<Conversation[]>([]);
   protected readonly selectedId = signal<string | null>(null);
@@ -358,6 +376,8 @@ export class ChatPage {
   protected readonly searching = signal(false);
   protected readonly opening = signal<string | null>(null);
   protected readonly searchError = signal('');
+  protected readonly groupFormOpen = signal(false);
+  protected readonly pendingGroupId = signal<string | null>(null);
   protected readonly drafts = signal<Partial<Record<string, string>>>({});
   protected readonly messages = signal<Partial<Record<string, Message[]>>>({});
   protected readonly history = signal<Partial<Record<string, MessageHistoryState>>>({});
@@ -370,10 +390,12 @@ export class ChatPage {
   }
 
   protected async loadConversations() {
+    const request = ++this.conversationsRequest;
     this.loading.set(true);
     this.listError.set(false);
     try {
       const conversations = await firstValueFrom(this.api.listConversations());
+      if (request !== this.conversationsRequest) return;
       this.conversations.update((current) => {
         const byId = new Map(conversations.map((conversation) => [conversation.id, conversation]));
         for (const conversation of current) {
@@ -381,11 +403,32 @@ export class ChatPage {
         }
         return [...byId.values()];
       });
+
+      const groupId = this.pendingGroupId();
+      if (groupId) {
+        if (!conversations.some((conversation) => conversation.id === groupId)) {
+          this.listError.set(true);
+          return;
+        }
+        this.pendingGroupId.set(null);
+        this.selectConversation(groupId, this.groupCreateButton().nativeElement);
+      }
     } catch {
-      this.listError.set(true);
+      if (request === this.conversationsRequest) this.listError.set(true);
     } finally {
-      this.loading.set(false);
+      if (request === this.conversationsRequest) this.loading.set(false);
     }
+  }
+
+  protected openCreatedGroup(groupId: string) {
+    this.groupFormOpen.set(false);
+    this.pendingGroupId.set(groupId);
+    void this.loadConversations();
+  }
+
+  protected closeGroupForm() {
+    this.groupFormOpen.set(false);
+    afterNextRender(() => this.groupCreateButton().nativeElement.focus(), { injector: this.injector });
   }
 
   protected async search() {

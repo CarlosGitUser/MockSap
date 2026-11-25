@@ -5,7 +5,7 @@ import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { routes } from '../../app.routes';
 import { AuthService, authInterceptor } from '../../core/auth/auth';
-import type { Conversation } from '../../core/chat/chat-api';
+import type { Conversation, CreateGroupResponse } from '../../core/chat/chat-api';
 import { ChatPage } from './chat-page';
 
 const user = { id: 'user-1', username: 'ana', displayName: 'Ana' };
@@ -21,6 +21,20 @@ const conversation: Conversation = {
   createdBy: { id: 'user-2', username: 'carlos', displayName: 'Carlos' },
   createdAt: '2026-11-13T20:00:00Z',
   otherParticipant: user,
+};
+const createdGroup: Conversation = {
+  ...conversation,
+  id: 'group-1',
+  type: 'GROUP',
+  name: 'Equipo',
+  directKey: null,
+  otherParticipant: null,
+};
+const groupResponse: CreateGroupResponse = {
+  groupId: createdGroup.id,
+  name: createdGroup.name,
+  avatarUrl: null,
+  members: [],
 };
 
 describe('Chat routes', () => {
@@ -198,6 +212,124 @@ describe('Chat routes', () => {
     expect(page.querySelector('ul[aria-labelledby="conversations-title"] button')?.getAttribute('aria-pressed'))
       .toBe('true');
     expect(page.querySelector('section[aria-live] h2')?.textContent).toBe('Ana');
+  });
+
+  function newGroupButton(page: HTMLElement) {
+    return page.querySelector<HTMLButtonElement>('aside button[aria-expanded]')!;
+  }
+
+  async function prepareGroup(
+    harness: RouterTestingHarness,
+    page: HTMLElement,
+    invitees = [user],
+  ) {
+    newGroupButton(page).click();
+    await render(harness);
+    const form = page.querySelector<HTMLFormElement>('#group-creator form')!;
+    function enterValue(selector: string, value: string) {
+      const input = form.querySelector<HTMLInputElement>(selector)!;
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    enterValue('#group-name', createdGroup.name);
+    enterValue('#invitee-prefix', 'an');
+    await render(harness);
+    form.querySelector<HTMLButtonElement>('#invitee-prefix + button')!.click();
+    requests.expectOne({ method: 'GET', url: '/api/users?search=an' }).flush(invitees);
+    await render(harness);
+    for (const button of form.querySelectorAll<HTMLButtonElement>('[aria-label="Resultados de invitación"] button')) {
+      button.click();
+    }
+    await render(harness);
+    return form;
+  }
+
+  it('creates a group with two invitees, reloads the list and opens its history', async () => {
+    const { harness, page, chats } = await openComposer();
+    enterDraft(page, 'Borrador del chat directo');
+    const form = await prepareGroup(harness, page, [
+      user,
+      { id: 'user-3', username: 'andres', displayName: 'Andrés' },
+    ]);
+    expect(newGroupButton(page).getAttribute('aria-expanded')).toBe('true');
+    form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    const create = requests.expectOne({ method: 'POST', url: '/api/conversations/group' });
+    expect(create.request.body).toEqual({ name: 'Equipo', memberUsernames: ['ana', 'andres'] });
+    create.flush(groupResponse, { status: 201, statusText: 'Created' });
+    const refreshed = requests.expectOne({ method: 'GET', url: '/api/conversations' });
+    requests.expectNone('/api/conversations/group-1/messages?limit=30');
+    refreshed.flush([conversation, createdGroup]);
+    await render(harness);
+    requests.expectOne({ method: 'GET', url: '/api/conversations/group-1/messages?limit=30' }).flush({
+      items: [historyMessage(7)],
+      hasMore: false,
+      nextBefore: null,
+    });
+    await render(harness);
+
+    expect(page.querySelector('#group-creator')).toBeNull();
+    const heading = page.querySelector('section[aria-live] h2');
+    expect(heading?.textContent).toBe('Equipo');
+    expect(document.activeElement).toBe(heading);
+    expect(page.querySelector('aside [aria-pressed="true"] span:not([aria-hidden])')?.textContent)
+      .toBe('Equipo');
+    expect(messageContents(page)).toEqual(['Mensaje 7']);
+
+    backToChats(page);
+    await render(harness);
+    expect(document.activeElement).toBe(newGroupButton(page));
+    chats[0].click();
+    await render(harness);
+    expect(draftField(page).value).toBe('Borrador del chat directo');
+  });
+
+  it.each([true, false])('recovers a created group by retrying only the list when the first refresh fails=%s', async (failedRefresh) => {
+    await restoreSession(currentUserToken);
+    const harness = await RouterTestingHarness.create('/chat');
+    const earlierList = requests.expectOne('/api/conversations');
+    const page = await render(harness);
+    const form = await prepareGroup(harness, page);
+    form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    requests.expectOne({ method: 'POST', url: '/api/conversations/group' })
+      .flush(groupResponse, { status: 201, statusText: 'Created' });
+    const refreshed = requests.expectOne({ method: 'GET', url: '/api/conversations' });
+    if (failedRefresh) {
+      refreshed.flush(null, { status: 500, statusText: 'Server Error' });
+    } else {
+      refreshed.flush([conversation]);
+    }
+    earlierList.flush([conversation]);
+    await render(harness);
+
+    const list = page.querySelector('section[aria-labelledby="conversations-title"]')!;
+    expect(list.querySelector('[role="alert"]')?.textContent).toContain('El grupo se creó');
+    expect(page.querySelector('#group-creator')).toBeNull();
+    expect(newGroupButton(page).disabled).toBe(true);
+    requests.expectNone('/api/conversations/group-1/messages?limit=30');
+    list.querySelector<HTMLButtonElement>('[role="alert"] + button')!.click();
+    requests.expectOne({ method: 'GET', url: '/api/conversations' }).flush([conversation, createdGroup]);
+    await render(harness);
+    flushEmptyHistory(createdGroup.id);
+    await render(harness);
+    requests.expectNone({ method: 'POST', url: '/api/conversations/group' });
+    expect(list.querySelector('[role="alert"]')).toBeNull();
+    expect(page.querySelector('section[aria-live] h2')?.textContent).toBe('Equipo');
+  });
+
+  it('returns focus to the sidebar button when cancelling group creation', async () => {
+    await restoreSession();
+    const harness = await RouterTestingHarness.create('/chat');
+    requests.expectOne('/api/conversations').flush([]);
+    const page = await render(harness);
+    const trigger = newGroupButton(page);
+    trigger.click();
+    await render(harness);
+    expect(document.activeElement).toBe(page.querySelector('#group-name'));
+    page.querySelector<HTMLButtonElement>('#group-creator button[type="submit"] + button')!.click();
+    await render(harness);
+    expect(page.querySelector('#group-creator')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    requests.expectNone('/api/conversations/group');
   });
 
   it('shows loading and errors, retries the conversation list, and distinguishes empty search results', async () => {
