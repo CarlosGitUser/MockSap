@@ -9,6 +9,7 @@ import { GroupMembers } from './group-members';
 const detailsUrl = '/api/conversations/group-1';
 const addUrl = detailsUrl + '/members';
 const removeUrl = addUrl + '/user-2';
+const promoteUrl = removeUrl + '/admin';
 const joinedAt = '2026-11-20T20:00:00Z';
 const group: GroupDetails = {
   groupName: 'Equipo',
@@ -59,6 +60,10 @@ describe('GroupMembers', () => {
     return [...panel.querySelectorAll('ul[aria-label="Integrantes del grupo"] li')];
   }
 
+  function memberRoles() {
+    return memberRows().map((row) => row.querySelector(':scope > span')?.textContent?.trim());
+  }
+
   function flushDetails(details = group) {
     requests.expectOne({ method: 'GET', url: detailsUrl }).flush(details);
     fixture.detectChanges();
@@ -70,6 +75,10 @@ describe('GroupMembers', () => {
 
   function removeButton(username: string) {
     return panel.querySelector<HTMLButtonElement>(`button[aria-label="Expulsar a @${username}"]`);
+  }
+
+  function promoteButton(username: string) {
+    return panel.querySelector<HTMLButtonElement>(`button[aria-label="Hacer administrador a @${username}"]`);
   }
 
   async function searchForInvitee() {
@@ -105,9 +114,8 @@ describe('GroupMembers', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain('Ana Flores');
     expect(rows[0].textContent).toContain('@ana');
-    expect(rows[0].lastElementChild?.textContent?.trim()).toBe('Administrador');
     expect(rows[1].textContent).toContain('@carlos');
-    expect(rows[1].lastElementChild?.textContent?.trim()).toBe('Miembro');
+    expect(memberRoles()).toEqual(['Administrador', 'Miembro']);
     expect(rows[ownRow].textContent).toContain('(Tú)');
     expect(rows[1 - ownRow].textContent).not.toContain('(Tú)');
   });
@@ -169,7 +177,7 @@ describe('GroupMembers', () => {
     flushDetails(groupWithInvitee);
     expect(memberRows()).toHaveLength(3);
     expect(memberRows()[2].textContent).toContain('@carlota');
-    expect(memberRows()[2].lastElementChild?.textContent?.trim()).toBe('Miembro');
+    expect(memberRoles()[2]).toBe('Miembro');
     expect(addButtons()).toHaveLength(0);
     expect(panel.querySelector('[role="status"]')?.textContent).toBe('Se agregó a @carlota.');
   });
@@ -328,5 +336,86 @@ describe('GroupMembers', () => {
     expect(memberRows()).toHaveLength(1);
     expect(panel.querySelector('[role="alert"]')).toBeNull();
     requests.expectNone({ method: 'DELETE', url: removeUrl });
+  });
+
+  it('offers promotion only to an admin and only for rows with the MEMBER role', () => {
+    currentUserId.set('user-1');
+    flushDetails({
+      ...groupWithInvitee,
+      members: [
+        ...groupWithInvitee.members,
+        { userId: 'user-4', username: 'diana', displayName: 'Diana',
+          avatarUrl: null, role: 'ADMIN', joinedAt },
+      ],
+    });
+    expect(promoteButton('ana')).toBeNull();
+    expect(promoteButton('diana')).toBeNull();
+    expect(promoteButton('carlos')).not.toBeNull();
+    expect(promoteButton('carlota')).not.toBeNull();
+
+    currentUserId.set('user-2');
+    fixture.detectChanges();
+    expect(promoteButton('carlota')).toBeNull();
+    expect(panel.querySelectorAll('button[aria-label^="Hacer administrador a @"]')).toHaveLength(0);
+    requests.expectNone((request) => request.method === 'PUT');
+  });
+
+  it('reloads roles after one HTTP 204 and shows the promoted member as an admin', () => {
+    currentUserId.set('user-1');
+    flushDetails();
+    const button = promoteButton('carlos')!;
+    button.click();
+    button.click();
+    const promotion = requests.expectOne({ method: 'PUT', url: promoteUrl });
+    expect(promotion.request.body).toBeNull();
+    fixture.detectChanges();
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toContain('Promoviendo');
+    expect(removeButton('carlos')?.disabled).toBe(true);
+    expect(memberRoles()).toEqual(['Administrador', 'Miembro']);
+    requests.expectNone({ method: 'GET', url: detailsUrl });
+
+    promotion.flush(null, { status: 204, statusText: 'No Content' });
+    flushDetails({ ...group, members: [group.members[0], { ...group.members[1], role: 'ADMIN' }] });
+    expect(memberRoles()).toEqual(['Administrador', 'Administrador']);
+    expect(promoteButton('carlos')).toBeNull();
+    expect(panel.querySelector('[role="status"]')?.textContent).toBe('@carlos ahora es administrador.');
+  });
+
+  it('keeps the previous roles visible when permission is rejected and rechecks access', () => {
+    const details: GroupDetails = {
+      ...groupWithInvitee,
+      members: [...group.members, { ...groupWithInvitee.members[2], role: 'ADMIN' }],
+    };
+    currentUserId.set('user-1');
+    flushDetails(details);
+    promoteButton('carlos')!.click();
+    requests.expectOne({ method: 'PUT', url: promoteUrl }).flush(
+      { status: 403, message: 'Solo un administrador puede realizar esta operación.' },
+      { status: 403, statusText: 'Forbidden' },
+    );
+    fixture.detectChanges();
+    expect(panel.querySelector('[role="alert"]')?.textContent).toContain('Solo un administrador');
+    expect(memberRoles()).toEqual(['Administrador', 'Miembro', 'Administrador']);
+    expect(promoteButton('carlos')).toBeNull();
+
+    flushDetails({ ...details, members: [{ ...details.members[0], role: 'MEMBER' }, ...details.members.slice(1)] });
+    expect(memberRoles()).toEqual(['Miembro', 'Miembro', 'Administrador']);
+    expect(promoteButton('carlos')).toBeNull();
+    expect(panel.textContent).not.toContain('ahora es administrador');
+  });
+
+  it('preserves all roles and shows an error after an unsuccessful promotion', () => {
+    currentUserId.set('user-1');
+    flushDetails();
+    promoteButton('carlos')!.click();
+    requests.expectOne({ method: 'PUT', url: promoteUrl })
+      .flush(null, { status: 500, statusText: 'Server Error' });
+    fixture.detectChanges();
+
+    expect(panel.querySelector('[role="alert"]')?.textContent).toBe('No se pudo promover al integrante.');
+    expect(memberRoles()).toEqual(['Administrador', 'Miembro']);
+    expect(promoteButton('carlos')?.disabled).toBe(false);
+    requests.expectNone({ method: 'GET', url: detailsUrl });
   });
 });

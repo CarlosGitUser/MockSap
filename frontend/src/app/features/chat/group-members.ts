@@ -7,7 +7,7 @@ import { AuthService, type User } from '../../core/auth/auth';
 import { ChatApi, type GroupDetails, type GroupMember } from '../../core/chat/chat-api';
 
 interface MembershipChange {
-  action: 'add' | 'remove';
+  action: 'add' | 'remove' | 'promote';
   userId: string;
 }
 
@@ -86,7 +86,7 @@ interface MembershipChange {
           @for (member of group.members; track member.userId) {
             @let displayName = member.displayName?.trim();
             <li class="flex min-w-0 flex-wrap items-center gap-2 rounded-lg bg-surface px-3 py-2">
-              <div class="min-w-0 flex-1 wrap-break-word">
+              <div class="min-w-0 flex-1 basis-24 wrap-break-word">
                 <span class="block text-sm font-semibold">
                   {{ displayName || '@' + member.username }}
                   @if (member === currentMember()) {
@@ -97,17 +97,27 @@ interface MembershipChange {
                   <span class="block text-xs text-muted">{{ '@' + member.username }}</span>
                 }
               </div>
-              @if (canManageMembers() && member !== currentMember()) {
-                <button type="button" class="button-secondary shrink-0 text-xs"
-                  [attr.aria-label]="'Expulsar a @' + member.username"
-                  [disabled]="!!pending" (click)="removeMember(member)">{{
-                    pending && pending.action === 'remove' && pending.userId === member.userId
-                      ? 'Expulsando…' : 'Expulsar'
-                  }}</button>
-              }
               <span class="shrink-0 rounded-full bg-accent-soft px-2 py-1 text-xs font-medium text-accent-hover">
                 {{ roleLabel(member.role) }}
               </span>
+              @if (canManageMembers() && member !== currentMember()) {
+                <div class="flex min-w-0 flex-wrap gap-2">
+                  @if (member.role === 'MEMBER') {
+                    <button type="button" class="button-secondary text-xs"
+                      [attr.aria-label]="'Hacer administrador a @' + member.username"
+                      [disabled]="!!pending" (click)="promoteMember(member)">{{
+                        pending && pending.action === 'promote' && pending.userId === member.userId
+                          ? 'Promoviendo…' : 'Hacer administrador'
+                      }}</button>
+                  }
+                  <button type="button" class="button-secondary text-xs"
+                    [attr.aria-label]="'Expulsar a @' + member.username"
+                    [disabled]="!!pending" (click)="removeMember(member)">{{
+                      pending && pending.action === 'remove' && pending.userId === member.userId
+                        ? 'Expulsando…' : 'Expulsar'
+                    }}</button>
+                </div>
+              }
             </li>
           }
         </ul>
@@ -210,6 +220,19 @@ export class GroupMembers implements OnInit {
     ).subscribe({
       next: () => this.finishChange(`Se expulsó a @${member.username}`),
       error: (error: unknown) => this.handleChangeError(error, 'No se pudo expulsar al integrante.'),
+    });
+  }
+
+  protected promoteMember(member: GroupMember) {
+    if (!this.canManageMembers() || this.memberChange() || member.role !== 'MEMBER') return;
+
+    this.startChange({ action: 'promote', userId: member.userId });
+    this.api.promoteGroupMember(this.conversationId(), member.userId).pipe(
+      takeUntilDestroyed(this.destroyRef),
+      finalize(() => this.memberChange.set(null)),
+    ).subscribe({
+      next: () => this.finishChange(`@${member.username} ahora es administrador`),
+      error: (error: unknown) => this.handleChangeError(error, 'No se pudo promover al integrante.'),
     });
   }
 
