@@ -6,11 +6,16 @@ function expect(condition, operation, detail) {
   if (!condition) throw new Error(`${operation}: ${detail}`);
 }
 
-async function request(operation, path, expectedStatus, { body, token } = {}) {
+async function request(
+  operation,
+  path,
+  expectedStatus,
+  { body, token, method = body === undefined ? 'GET' : 'POST' } = {},
+) {
   let response;
   try {
     response = await fetch(`${api}${path}`, {
-      method: body === undefined ? 'GET' : 'POST',
+      method,
       headers: {
         Accept: 'application/json',
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -29,6 +34,8 @@ async function request(operation, path, expectedStatus, { body, token } = {}) {
     operation,
     `HTTP ${response.status}; se esperaba HTTP ${expectedStatus}`,
   );
+  if (expectedStatus === 204) return;
+
   try {
     return await response.json();
   } catch {
@@ -56,12 +63,7 @@ async function registerAndLogin(label) {
   return { id: user.id, username, token: session.accessToken };
 }
 
-async function check() {
-  const health = await request('Salud de Spring Boot', '/actuator/health', 200);
-  expect(health?.status === 'UP', 'Salud de Spring Boot', 'estado distinto de UP');
-
-  const sender = await registerAndLogin('a');
-  const recipient = await registerAndLogin('b');
+async function checkDirect(sender, recipient) {
   const { token } = sender;
   const profile = await request('Consultar perfil', '/users/me', 200, { token });
   expect(profile?.id === sender.id, 'Consultar perfil', 'el perfil no coincide con la sesión');
@@ -105,7 +107,135 @@ async function check() {
     'la confirmación no coincide con el texto, el chat o el remitente',
   );
 
-  console.log('API OK. Dos cuentas registradas y autenticadas, chat directo reutilizado y mensaje confirmado (HTTP 201).');
+  console.log('Chat directo OK. Conversación reutilizada y mensaje confirmado (HTTP 201).');
+}
+
+function expectMember(members, account, role, operation) {
+  expect(
+    Array.isArray(members) && members.some((member) =>
+      member.userId === account.id && member.username === account.username && member.role === role),
+    operation,
+    `falta ${account.username} con el rol ${role}`,
+  );
+}
+
+async function expectGroupInList(account, groupId, listed) {
+  const operation = `Listar grupos de ${account.username}`;
+  const conversations = await request(operation, '/conversations', 200, { token: account.token });
+  expect(Array.isArray(conversations), operation, 'se esperaba una lista de conversaciones');
+  const group = conversations.find((item) => item.id === groupId);
+  expect(
+    listed ? group?.type === 'GROUP' : group === undefined,
+    operation,
+    listed ? 'falta el grupo en la lista' : 'el grupo sigue en la lista',
+  );
+}
+
+async function checkGroup(owner, initialMember, invitee) {
+  const { token } = owner;
+  const name = `Grupo de prueba ${randomUUID()}`;
+  const create = 'Crear grupo';
+  const group = await request(create, '/conversations/group', 201, {
+    token,
+    body: { name, memberUsernames: [initialMember.username] },
+  });
+  expect(group?.groupId && group.name === name, create, 'identificador o nombre inesperado');
+  expectMember(group.members, owner, 'ADMIN', create);
+  expectMember(group.members, initialMember, 'MEMBER', create);
+  expect(group.members.length === 2, create, 'se esperaban dos integrantes iniciales');
+
+  const groupPath = `/conversations/${encodeURIComponent(group.groupId)}`;
+  const membersPath = `${groupPath}/members`;
+  const historyPath = `${groupPath}/messages`;
+  const ownerMemberPath = `${membersPath}/${encodeURIComponent(owner.id)}`;
+  await expectGroupInList(owner, group.groupId, true);
+  await expectGroupInList(initialMember, group.groupId, true);
+  const details = 'Consultar detalle como integrante';
+  const initialDetails = await request(details, groupPath, 200, { token: initialMember.token });
+  expect(initialDetails?.groupName === name, details, 'el detalle devolvió otro nombre');
+  expectMember(initialDetails.members, owner, 'ADMIN', details);
+  expectMember(initialDetails.members, initialMember, 'MEMBER', details);
+
+  const add = 'Agregar a la tercera cuenta';
+  const addRequest = { token, body: { username: invitee.username } };
+  await request('Rechazar el alta sin permisos de administrador', membersPath, 403, {
+    ...addRequest,
+    token: initialMember.token,
+  });
+  const added = await request(add, membersPath, 200, addRequest);
+  expect(added?.id === invitee.id && added.username === invitee.username, add, 'integrante inesperado');
+  await request('Rechazar un alta duplicada', membersPath, 409, addRequest);
+  await expectGroupInList(invitee, group.groupId, true);
+  const afterAdd = await request('Consultar detalle después del alta', groupPath, 200, {
+    token: invitee.token,
+  });
+  expectMember(afterAdd?.members, invitee, 'MEMBER', add);
+  expect(afterAdd.members.length === 3, add, 'se esperaban tres integrantes únicos');
+
+  const send = 'Enviar mensaje al grupo';
+  const content = 'Mensaje de prueba en el grupo de MockSap';
+  const message = await request(send, historyPath, 201, { token, body: { content } });
+  expect(
+    message?.id && message.conversationId === group.groupId && message.senderId === owner.id
+      && message.content === content,
+    send,
+    'la confirmación no coincide con el grupo, el remitente o el texto',
+  );
+  const read = 'Leer el mensaje desde la tercera cuenta';
+  const history = await request(read, historyPath, 200, { token: invitee.token });
+  expect(
+    Array.isArray(history?.items) && history.items.some((item) =>
+      item.messageId === message.id && item.senderId === owner.id && item.content === content),
+    read,
+    'el mensaje enviado no aparece en el historial',
+  );
+
+  const leaveRequest = { token, method: 'DELETE' };
+  await request('Impedir la salida del último administrador', ownerMemberPath, 409, leaveRequest);
+  const promote = 'Promover a la tercera cuenta';
+  await request(promote, `${membersPath}/${encodeURIComponent(invitee.id)}/admin`, 204, {
+    token,
+    method: 'PUT',
+  });
+  const afterPromotion = await request('Consultar roles después de la promoción', groupPath, 200, {
+    token: invitee.token,
+  });
+  expectMember(afterPromotion?.members, invitee, 'ADMIN', promote);
+
+  const remove = 'Expulsar a la segunda cuenta';
+  await request(remove, `${membersPath}/${encodeURIComponent(initialMember.id)}`, 204, {
+    token,
+    method: 'DELETE',
+  });
+  const removedSession = { token: initialMember.token };
+  await request('Denegar el detalle a la cuenta expulsada', groupPath, 404, removedSession);
+  await request('Denegar el historial a la cuenta expulsada', historyPath, 404, removedSession);
+  await expectGroupInList(initialMember, group.groupId, false);
+
+  const leave = 'Salir del grupo después de promover a otro administrador';
+  await request(leave, ownerMemberPath, 204, leaveRequest);
+  await expectGroupInList(owner, group.groupId, false);
+  const finalDetails = await request(
+    'Consultar el grupo con la cuenta administradora restante',
+    groupPath,
+    200,
+    { token: invitee.token },
+  );
+  expectMember(finalDetails?.members, invitee, 'ADMIN', leave);
+  expect(finalDetails.members.length === 1, leave, 'solo debía quedar la tercera cuenta');
+
+  console.log('Grupos OK. Tres cuentas verificaron creación, membresía, historial, promoción, expulsión y salida.');
+}
+
+async function check() {
+  const health = await request('Salud de Spring Boot', '/actuator/health', 200);
+  expect(health?.status === 'UP', 'Salud de Spring Boot', 'estado distinto de UP');
+
+  const owner = await registerAndLogin('a');
+  const initialMember = await registerAndLogin('b');
+  const invitee = await registerAndLogin('c');
+  await checkDirect(owner, initialMember);
+  await checkGroup(owner, initialMember, invitee);
 }
 
 try {
