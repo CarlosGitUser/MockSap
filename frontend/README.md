@@ -27,7 +27,7 @@ Use a regular window and a private window, or two separate browser profiles, so 
 1. In the regular window, open [the login page](http://localhost:4200/login). Click **Crear una cuenta**, fill in **Usuario**, **Nombre visible**, and **Contraseña**, then click **Registrarme**. After registration, the app signs you in and opens **Chats** at `/chat`.
 2. In the private window, repeat the registration with a different username. Keep both windows open.
 3. In the first window, enter the second account's username or its prefix under **Buscar usuarios** and click **Buscar**. Select the matching user to open a direct conversation. Selecting the same user again reuses that conversation.
-4. Type a message in **Mensaje** and click **Enviar**. The message should appear in the selected chat after the server confirms the send, and the field should clear. This version shows messages confirmed during the current visit. Message history and delivery in the second window are pending.
+4. Type a message in **Mensaje** and click **Enviar**. The message should appear in the selected chat after the server confirms the send, and the field should clear. Reload the second window and open the conversation to see the message in its history.
 5. Reload `/chat` in the first window. The refresh cookie should restore the session so **Chats** loads again without asking for credentials. The conversation should still appear in the list.
 6. In the first window, open **Mi cuenta** and click **Cerrar sesión**. The app should redirect to `/login`. Open `/chat` again and confirm that it redirects back to `/login`. The second window should still have its own session.
 
@@ -35,14 +35,12 @@ Use a regular window and a private window, or two separate browser profiles, so 
 
 Once Spring Boot and Angular are running as described above, use three separate browser profiles on localhost:4200. Register a different account in each profile so each has its own session.
 
-The automated API check below can exercise this sequence today through the Angular proxy. Use these browser steps once the group controls are available in /chat.
-
-1. With account A, create a group and invite B. Open it in both profiles and confirm that A is an administrator and B is a member.
-2. With A, add C. Open the group as C and check that all three accounts appear in the member list. The API should reject a repeated invitation with HTTP 409.
-3. Send a message as A. Refresh C's conversation to verify that the message appears in the history.
-4. Try to leave as A while A is the only administrator. The group should remain open and the app should explain that another administrator is required.
-5. With A, promote C and remove B. Refresh B's view and verify that the group is absent from the list and its history is no longer accessible.
-6. Leave as A and verify that the group disappears from A's list. With C, open the group and confirm that it still has one administrator.
+1. With account A, select **Nuevo grupo**, name the group, search for B, select **Agregar**, and select **Crear grupo**. Open the group as B. Under **Integrantes**, confirm that A is an administrator and B is a member.
+2. With A, search for C under **Agregar integrante por nombre de usuario** and select **Agregar**. Reload C's chat list, open the group, and check that all three accounts appear under **Integrantes**.
+3. Send a message as A. Reload /chat as C and open the group to verify that the message appears in the history.
+4. Select **Salir del grupo** as A while A is the only administrator. The group should stay open and show that another administrator is required.
+5. With A, select **Hacer administrador** for C, then **Expulsar** for B and confirm. Reload /chat as B and verify that the group is absent from the list.
+6. Select **Salir del grupo** as A and verify that the group disappears from A's list. Reopen **Integrantes** as C and confirm that C remains the only administrator.
 
 ## Automated checks
 

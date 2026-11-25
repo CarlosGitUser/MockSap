@@ -1,6 +1,6 @@
 # feat: frontend-groups
 brainstorm: none
-status: in-progress
+status: done
 
 ## Goal
 Conectar la pantalla /chat de Angular con los endpoints existentes de grupos. Tres cuentas pueden crear y abrir un grupo, conversar con el historial REST existente y gestionar la membresía según su rol.
@@ -26,7 +26,7 @@ Conectar la pantalla /chat de Angular con los endpoints existentes de grupos. Tr
 - [x] 6. Conectar la expulsión de otro integrante para ADMIN. Confirmar la acción identificando al integrante, conservar la fila ante error y recargar el detalle tras el 204. Probar cancelación, éxito, permisos insuficientes y ausencia del control para MEMBER y para la propia fila. — done when: `npm.cmd --prefix frontend test -- --watch=false --include=src/app/features/chat/group-members.spec.ts`
 - [x] 7. Conectar la promoción de un MEMBER para ADMIN. Actualizar los roles desde el detalle tras el 204. Probar que el integrante promovido aparece como ADMIN, que una petición rechazada conserva los roles visibles y que el control solo aparece para el actor y el destinatario autorizados. — done when: `npm.cmd --prefix frontend test -- --watch=false --include=src/app/features/chat/group-members.spec.ts`
 - [x] 8. Conectar la salida voluntaria para ambos roles. Ante 204, retirar el grupo de la lista, limpiar su selección e historial si sigue activo y regresar el foco a la lista. Ante 409, conservar el grupo seleccionado y mostrar el mensaje del servidor. Probar ambos resultados, un cambio de conversación durante la salida y que una respuesta anterior del listado no vuelva a insertar el grupo. — done when: `npm.cmd --prefix frontend test -- --watch=false --include=src/app/features/chat/group-members.spec.ts --include=src/app/features/chat/chat-page.spec.ts`
-- [ ] 9. Full verification — done when: `npm.cmd --prefix frontend test -- --watch=false; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm.cmd --prefix frontend run build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm.cmd --prefix frontend run check:api`
+- [x] 9. Full verification — done when: `npm.cmd --prefix frontend test -- --watch=false; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm.cmd --prefix frontend run build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm.cmd --prefix frontend run check:api`
 
 ## Notes
 - Ejecutar los comandos desde la raíz en PowerShell. Para check:api, usar Docker Desktop, JDK 21 y los servidores locales de Spring y Angular indicados en el README. Las suites de Angular usan el entorno de pruebas local.
@@ -37,6 +37,8 @@ Conectar la pantalla /chat de Angular con los endpoints existentes de grupos. Tr
 - Alcance de esta entrega: consumo de la API existente y comprobación con tres cuentas. La edición de nombre/avatar, los mensajes de sistema y la entrega en tiempo real quedan para fases posteriores.
 - Línea base al redactar el plan: 50 pruebas de Angular pasaron y la compilación de producción terminó correctamente.
 - El paso 1 pasó con Spring Boot, PostgreSQL y el proxy de Angular en localhost. También confirmó HTTP 403 al intentar un alta sin permisos, HTTP 404 de detalle e historial tras la expulsión y que el chat directo conserva su funcionamiento.
+- El paso 9 pasó con 92 pruebas de Angular, la compilación de producción y check:api con tres cuentas a través del proxy real de Angular, Spring Boot y PostgreSQL.
+- Si check:api no conecta aunque ambos servidores indiquen que están escuchando, comprobar /api/actuator/health a través del proxy desde el mismo entorno de ejecución. El proxy, el backend y la prueba necesitan acceso a la misma red local.
 
 ## Review
 reviewed: 2026-11-25
