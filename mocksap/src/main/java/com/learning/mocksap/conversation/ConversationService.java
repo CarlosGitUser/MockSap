@@ -17,6 +17,7 @@ import com.learning.mocksap.conversation.repository.ConversationMemberRepository
 import com.learning.mocksap.conversation.repository.ConversationRepository;
 import com.learning.mocksap.conversation.type.ConversationRole;
 import com.learning.mocksap.conversation.type.ConversationType;
+import com.learning.mocksap.message.MessageService;
 import com.learning.mocksap.user.UserEntity;
 import com.learning.mocksap.user.UserRepository;
 import com.learning.mocksap.user.dto.UserDto;
@@ -39,12 +40,16 @@ public class ConversationService {
     private final ConversationRepository conversationRepository;
     private final ConversationAccessService conversationAccessService;
     private final ConversationMemberRepository conversationMemberRepository;
+    private final MessageService messageService;
 
-    public ConversationService(UserRepository userRepository, ConversationRepository conversationRepository, ConversationAccessService conversationAccessService, ConversationMemberRepository conversationMemberRepository) {
+    public ConversationService(UserRepository userRepository, ConversationRepository conversationRepository,
+            ConversationAccessService conversationAccessService, ConversationMemberRepository conversationMemberRepository,
+            MessageService messageService) {
         this.userRepository = userRepository;
         this.conversationRepository = conversationRepository;
         this.conversationAccessService = conversationAccessService;
         this.conversationMemberRepository = conversationMemberRepository;
+        this.messageService = messageService;
     }
 
     @Transactional
@@ -181,6 +186,11 @@ public class ConversationService {
         }
 
         conversation.removeMember(targetMembership);
+        String targetUsername = targetMembership.getMember().getUsername();
+        String notice = selfLeave
+                ? "%s salió del grupo.".formatted(targetUsername)
+                : "Se eliminó a %s del grupo.".formatted(targetUsername);
+        messageService.recordSystemMessage(conversation, notice);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -205,6 +215,7 @@ public class ConversationService {
         }
 
         conversation.addMember(newMember, ConversationRole.MEMBER);
+        messageService.recordSystemMessage(conversation, "Se agregó a %s al grupo.".formatted(newMember.getUsername()));
         return UserDto.fromEntity(newMember);
     }
 

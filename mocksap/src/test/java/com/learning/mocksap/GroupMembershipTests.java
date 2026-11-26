@@ -10,6 +10,7 @@ import com.learning.mocksap.conversation.entity.ConversationMemberEntity;
 import com.learning.mocksap.conversation.repository.ConversationMemberRepository;
 import com.learning.mocksap.conversation.type.ConversationRole;
 import com.learning.mocksap.conversation.type.ConversationType;
+import com.learning.mocksap.message.MessageType;
 import com.learning.mocksap.user.UserEntity;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +28,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -41,7 +43,9 @@ import static com.learning.mocksap.conversation.type.ConversationType.DIRECT;
 import static com.learning.mocksap.conversation.type.ConversationType.GROUP;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -80,12 +84,14 @@ class GroupMembershipTests {
                 .andExpect(content().string(""));
         assertRole(selfLeave, selfLeave.creatorId(), ADMIN);
         assertMissing(selfLeave, selfLeave.otherId());
+        assertSystemMessage(selfLeave, "%s salió del grupo.".formatted(selfLeave.otherUsername()));
 
         Fixture expulsion = createConversation(GROUP, ADMIN, ADMIN);
         remove(expulsion.conversationId(), expulsion.otherId(), expulsion.creatorId())
                 .andExpect(status().isNoContent());
         assertRole(expulsion, expulsion.creatorId(), ADMIN);
         assertMissing(expulsion, expulsion.otherId());
+        assertSystemMessage(expulsion, "Se eliminó a %s del grupo.".formatted(expulsion.otherUsername()));
     }
 
     @Test
@@ -97,6 +103,7 @@ class GroupMembershipTests {
                 .andExpect(jsonPath("$.message").value("Conversacion no encontrada"));
         assertRole(group, group.creatorId(), ADMIN);
         assertRole(group, group.otherId(), MEMBER);
+        assertThat(systemMessageContents(group)).isEmpty();
     }
 
     @Test
@@ -169,6 +176,29 @@ class GroupMembershipTests {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("El usuario ya es miembro de este grupo."));
         assertRole(group, invitee.getId(), MEMBER);
+        assertSystemMessage(group, "Se agregó a %s al grupo.".formatted(username));
+    }
+
+    @Test
+    void rollsBackSystemMessagesWithMembershipChanges() {
+        Fixture group = createConversation(GROUP, ADMIN, MEMBER);
+        UserEntity invitee = transactions.execute(transaction -> createUser());
+
+        transactions.executeWithoutResult(transaction -> {
+            conversationService.addMember(group.creatorId(), group.conversationId(),
+                    new AddMemberRequest(invitee.getUsername()));
+            conversationService.deleteGroupMember(group.conversationId(), group.otherId(), group.creatorId());
+            entityManager.flush();
+
+            assertRole(group, invitee.getId(), MEMBER);
+            assertMissing(group, group.otherId());
+            assertThat(systemMessageContents(group)).hasSize(2);
+            transaction.setRollbackOnly();
+        });
+
+        assertMissing(group, invitee.getId());
+        assertRole(group, group.otherId(), MEMBER);
+        assertThat(systemMessageContents(group)).isEmpty();
     }
 
     @Test
@@ -269,6 +299,23 @@ class GroupMembershipTests {
         return "Bearer " + jwtService.generateAccessToken(actorId, "group-membership-test");
     }
 
+    private void assertSystemMessage(Fixture group, String expectedContent) throws Exception {
+        assertThat(systemMessageContents(group)).containsExactly(expectedContent);
+        mvc.perform(get(CONTEXT_PATH + "/conversations/{id}/messages", group.conversationId())
+                        .contextPath(CONTEXT_PATH)
+                        .header(HttpHeaders.AUTHORIZATION, bearerToken(group.creatorId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].content").value(expectedContent))
+                .andExpect(jsonPath("$.items[0].senderId").value(nullValue()));
+    }
+
+    private List<String> systemMessageContents(Fixture group) {
+        return jdbc.queryForList("""
+                select content from message_entity where conversation_id = ? and type = ? and sender_id is null
+                """, String.class, group.conversationId(), MessageType.SYSTEM.name());
+    }
+
     private void assertRole(Fixture group, UUID userId, ConversationRole role) {
         assertThat(members.findByConversation_idAndMember_Id(group.conversationId(), userId)
                 .map(ConversationMemberEntity::getRole)).contains(role);
@@ -289,7 +336,7 @@ class GroupMembershipTests {
             conversation.addMember(creator, creatorRole);
             conversation.addMember(other, otherRole);
             entityManager.persist(conversation);
-            return new Fixture(conversation.getId(), creator.getId(), other.getId());
+            return new Fixture(conversation.getId(), creator.getId(), other.getId(), other.getUsername());
         });
     }
 
@@ -301,5 +348,5 @@ class GroupMembershipTests {
         return user;
     }
 
-    private record Fixture(UUID conversationId, UUID creatorId, UUID otherId) {}
+    private record Fixture(UUID conversationId, UUID creatorId, UUID otherId, String otherUsername) {}
 }

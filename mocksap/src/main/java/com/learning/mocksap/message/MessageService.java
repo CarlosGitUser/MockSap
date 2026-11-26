@@ -2,6 +2,7 @@ package com.learning.mocksap.message;
 
 import com.learning.mocksap.common.exceptions.ResourceNotFoundException;
 import com.learning.mocksap.common.helper.ConversationAccessService;
+import com.learning.mocksap.conversation.entity.ConversationEntity;
 import com.learning.mocksap.conversation.entity.ConversationMemberEntity;
 import com.learning.mocksap.message.dto.request.SendMessageRequest;
 import com.learning.mocksap.message.dto.response.MessageDto;
@@ -10,6 +11,7 @@ import com.learning.mocksap.message.dto.response.MessageResponse;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -37,6 +39,11 @@ public class MessageService {
                 membership.getConversation(), membership.getMember(), MessageType.TEXT, request.content());
         MessageEntity saved = messageRepository.save(message);
         return MessageResponse.fromEntity(saved);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordSystemMessage(ConversationEntity conversation, String content) {
+        messageRepository.save(new MessageEntity(conversation, null, MessageType.SYSTEM, content));
     }
 
     @Transactional(readOnly = true)

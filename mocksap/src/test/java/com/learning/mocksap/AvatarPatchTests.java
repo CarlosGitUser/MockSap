@@ -85,10 +85,11 @@ class AvatarPatchTests {
         ConversationMemberRepository members = mock(ConversationMemberRepository.class);
         when(conversations.findForMembershipUpdate(groupId, actorId)).thenReturn(Optional.of(group));
         when(members.findByConversation_idAndMember_Id(groupId, actorId)).thenReturn(Optional.of(membership));
+        MessageService messages = mock(MessageService.class);
         ConversationService service = new ConversationService(mock(UserRepository.class), conversations,
-                new ConversationAccessService(members), members);
+                new ConversationAccessService(members), members, messages);
 
-        verifyAvatarPatch(mockMvc(new ConversationController(service, mock(MessageService.class))),
+        verifyAvatarPatch(mockMvc(new ConversationController(service, messages)),
                 "/api/conversations/" + groupId, "name", group::getName, group::getAvatarUrl);
     }
 
