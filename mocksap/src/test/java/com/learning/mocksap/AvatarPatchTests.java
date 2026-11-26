@@ -10,7 +10,6 @@ import com.learning.mocksap.conversation.repository.ConversationMemberRepository
 import com.learning.mocksap.conversation.repository.ConversationRepository;
 import com.learning.mocksap.conversation.type.ConversationRole;
 import com.learning.mocksap.conversation.type.ConversationType;
-import com.learning.mocksap.message.MessageRepository;
 import com.learning.mocksap.message.MessageService;
 import com.learning.mocksap.user.UserController;
 import com.learning.mocksap.user.UserEntity;
@@ -87,7 +86,7 @@ class AvatarPatchTests {
         when(conversations.findForMembershipUpdate(groupId, actorId)).thenReturn(Optional.of(group));
         when(members.findByConversation_idAndMember_Id(groupId, actorId)).thenReturn(Optional.of(membership));
         ConversationService service = new ConversationService(mock(UserRepository.class), conversations,
-                new ConversationAccessService(members), mock(MessageRepository.class), members);
+                new ConversationAccessService(members), members);
 
         verifyAvatarPatch(mockMvc(new ConversationController(service, mock(MessageService.class))),
                 "/api/conversations/" + groupId, "name", group::getName, group::getAvatarUrl);

@@ -2,8 +2,6 @@ package com.learning.mocksap.conversation.entity;
 
 import com.learning.mocksap.conversation.type.ConversationRole;
 import com.learning.mocksap.conversation.type.ConversationType;
-import com.learning.mocksap.message.MessageEntity;
-import com.learning.mocksap.message.MessageType;
 import com.learning.mocksap.user.UserEntity;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
@@ -53,10 +51,6 @@ public class ConversationEntity {
     @Setter(AccessLevel.NONE)
     private Instant createdAt;
 
-    @OneToMany(mappedBy = "conversation", cascade = CascadeType.PERSIST)
-    @Setter(AccessLevel.NONE)
-    private List<MessageEntity> messages = new ArrayList<>();
-
     @PrePersist
     public void onCreate(){
         createdAt = Instant.now();
@@ -66,8 +60,6 @@ public class ConversationEntity {
         return Collections.unmodifiableList(members);
     }
 
-    public List<MessageEntity> getMessages(){ return Collections.unmodifiableList(messages); }
-
     public void addMember(UserEntity user, ConversationRole role){
         members.add(new ConversationMemberEntity(this, user, role));
     }
@@ -76,9 +68,5 @@ public class ConversationEntity {
         if(members.remove(membership)){
             membership.unlinkConversation();
         }
-    }
-
-    public void addMessage(UserEntity sender, MessageType type, String content){
-        messages.add(new MessageEntity(this, sender, type, content));
     }
 }

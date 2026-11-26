@@ -17,11 +17,6 @@ import com.learning.mocksap.conversation.repository.ConversationMemberRepository
 import com.learning.mocksap.conversation.repository.ConversationRepository;
 import com.learning.mocksap.conversation.type.ConversationRole;
 import com.learning.mocksap.conversation.type.ConversationType;
-import com.learning.mocksap.message.MessageEntity;
-import com.learning.mocksap.message.MessageRepository;
-import com.learning.mocksap.message.MessageType;
-import com.learning.mocksap.message.dto.request.SendMessageRequest;
-import com.learning.mocksap.message.dto.response.MessageResponse;
 import com.learning.mocksap.user.UserEntity;
 import com.learning.mocksap.user.UserRepository;
 import com.learning.mocksap.user.dto.UserDto;
@@ -43,14 +38,12 @@ public class ConversationService {
     private final UserRepository userRepository;
     private final ConversationRepository conversationRepository;
     private final ConversationAccessService conversationAccessService;
-    private final MessageRepository messageRepository;
     private final ConversationMemberRepository conversationMemberRepository;
 
-    public ConversationService(UserRepository userRepository, ConversationRepository conversationRepository, ConversationAccessService conversationAccessService, MessageRepository messageRepository, ConversationMemberRepository conversationMemberRepository) {
+    public ConversationService(UserRepository userRepository, ConversationRepository conversationRepository, ConversationAccessService conversationAccessService, ConversationMemberRepository conversationMemberRepository) {
         this.userRepository = userRepository;
         this.conversationRepository = conversationRepository;
         this.conversationAccessService = conversationAccessService;
-        this.messageRepository = messageRepository;
         this.conversationMemberRepository = conversationMemberRepository;
     }
 
@@ -89,16 +82,6 @@ public class ConversationService {
                 .orElseThrow(() -> new ResourceNotFoundException("404", "Usuario no encontrado"));
         List<ConversationProjection> conversations = conversationRepository.findAllByMemberId(user.getId());
         return conversations.stream().map(ConversationProjection::toDto).toList();
-    }
-
-    @Transactional
-    public MessageResponse sendMessage(UUID conversationId, UUID actorId, SendMessageRequest messageRequest) {
-        ConversationMemberEntity membership =
-                conversationAccessService.requireMembership(conversationId, actorId);
-        MessageEntity message = new MessageEntity(membership.getConversation(), membership.getMember(), MessageType.TEXT, messageRequest.content());
-        MessageEntity saved = messageRepository.save(message);
-
-        return MessageResponse.fromEntity(saved);
     }
 
     public GroupDetailsDto getConversationDetails(UUID id, UUID userId) {

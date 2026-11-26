@@ -93,7 +93,7 @@ public class ConversationController {
 			return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
 		}
 
-		MessageResponse response = service.sendMessage(conversationId, actorId, message);
+		MessageResponse response = messageService.sendMessage(conversationId, actorId, message);
 		return ResponseEntity.status(HttpStatus.CREATED).body(response);
 	}
 

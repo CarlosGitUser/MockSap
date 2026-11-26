@@ -20,13 +20,16 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -134,6 +137,32 @@ class MessageHistoryTests {
                         .contextPath("/api")
                         .header(HttpHeaders.AUTHORIZATION, tokenFor(outsider)))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void sendsTextAndReturnsThePersistedMessage() throws Exception {
+        UserEntity user = createUser();
+        ConversationEntity conversation = createConversation(user);
+
+        ResultActions response = mvc.perform(post("/api/conversations/{id}/messages", conversation.getId())
+                        .contextPath("/api")
+                        .header(HttpHeaders.AUTHORIZATION, tokenFor(user))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"content":"Hola"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.conversationId").value(conversation.getId().toString()))
+                .andExpect(jsonPath("$.senderId").value(user.getId().toString()))
+                .andExpect(jsonPath("$.content").value("Hola"))
+                .andExpect(jsonPath("$.createdAt").isString());
+
+        entityManager.flush();
+        UUID savedId = jdbcTemplate.queryForObject("""
+                select id from message_entity
+                where conversation_id = ? and sender_id = ? and type = ? and content = ?
+                """, UUID.class, conversation.getId(), user.getId(), MessageType.TEXT.name(), "Hola");
+        response.andExpect(jsonPath("$.id").value(savedId.toString()));
     }
 
     @Test
