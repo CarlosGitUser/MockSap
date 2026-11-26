@@ -1,11 +1,14 @@
 package com.learning.mocksap.user;
 
+import com.learning.mocksap.common.exceptions.ApiException;
 import com.learning.mocksap.common.exceptions.ResourceNotFoundException;
 import com.learning.mocksap.common.exceptions.UserAlreadyExistsException;
 import com.learning.mocksap.user.dto.UserDto;
+import com.learning.mocksap.user.dto.request.PatchUserRequest;
 import com.learning.mocksap.user.dto.request.RegisterUserRequest;
 import com.learning.mocksap.user.dto.request.SearchUserRequest;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -61,5 +64,28 @@ public class UserService {
 
     public Optional<UserDto> searchById(UUID id){
         return userRepository.findById(id).map(UserDto::fromEntity);
+    }
+
+    @Transactional
+    public UserDto updateUser(UUID actorId, UUID userId, PatchUserRequest request) {
+        if(!actorId.equals(userId)){
+            throw new ApiException(HttpStatus.FORBIDDEN, "No puedes realizar esta accion");
+        }
+
+        UserEntity user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario con id " + userId + " no encontrado"));
+
+        if(request.displayName() != null){
+            if(request.displayName().trim().isBlank()){
+                throw new IllegalArgumentException("Display name no valido");
+            }
+            user.setDisplayName(request.displayName());
+        }
+
+        if(request.avatarUrl() != null){
+            user.setAvatarUrl(request.avatarUrl());
+        }
+
+        return UserDto.fromEntity(user);
     }
 }

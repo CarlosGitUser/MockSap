@@ -1,6 +1,8 @@
 package com.learning.mocksap.user;
 
 import com.learning.mocksap.user.dto.UserDto;
+import com.learning.mocksap.user.dto.request.PatchUserRequest;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -50,5 +52,15 @@ public class UserController {
 		return service.searchById(uuid)
 				.map(ResponseEntity::ok)
 				.orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).build());
+	}
+
+	@PatchMapping("/{id}")
+	public ResponseEntity<UserDto> updateUser(
+			@Valid @RequestBody PatchUserRequest request,
+			@AuthenticationPrincipal UUID subject,
+			@PathVariable UUID id
+			){
+		UserDto response = service.updateUser(subject, id, request);
+		return ResponseEntity.ok(response);
 	}
 }
