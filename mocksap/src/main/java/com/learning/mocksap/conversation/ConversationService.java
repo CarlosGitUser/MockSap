@@ -3,6 +3,7 @@ package com.learning.mocksap.conversation;
 import com.learning.mocksap.common.exceptions.ApiException;
 import com.learning.mocksap.common.exceptions.ResourceNotFoundException;
 import com.learning.mocksap.common.exceptions.SelfConversationException;
+import com.learning.mocksap.common.helper.AvatarUrlPatch;
 import com.learning.mocksap.common.helper.ConversationAccessService;
 import com.learning.mocksap.common.helper.ConversationUtilities;
 import com.learning.mocksap.conversation.dto.request.AddMemberRequest;
@@ -245,16 +246,15 @@ public class ConversationService {
         ConversationEntity conversation = lockConversationForMember(id, subject);
         conversationAccessService.requireAdmin(id, subject);
         requireGroup(conversation);
+        String avatarUrl = AvatarUrlPatch.parse(request.avatarUrl());
 
         if(request.name() != null){
-            if(request.name().trim().isBlank()){
-                throw new IllegalArgumentException("El nombre no es valido");
-            }
-            conversation.setName(request.name().trim());
+            conversation.setName(request.name());
         }
-        String avatarUrl = request.avatarUrl() != null ? request.avatarUrl().trim() : null;
-        conversation.setAvatarUrl(avatarUrl);
+        if(request.avatarUrl() != null){
+            conversation.setAvatarUrl(avatarUrl);
+        }
 
-        return new PatchGroupResponse(conversation.getName() ,conversation.getAvatarUrl());
+        return new PatchGroupResponse(conversation.getName(), conversation.getAvatarUrl());
     }
 }

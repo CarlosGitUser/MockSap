@@ -3,6 +3,7 @@ package com.learning.mocksap.user;
 import com.learning.mocksap.common.exceptions.ApiException;
 import com.learning.mocksap.common.exceptions.ResourceNotFoundException;
 import com.learning.mocksap.common.exceptions.UserAlreadyExistsException;
+import com.learning.mocksap.common.helper.AvatarUrlPatch;
 import com.learning.mocksap.user.dto.UserDto;
 import com.learning.mocksap.user.dto.request.PatchUserRequest;
 import com.learning.mocksap.user.dto.request.RegisterUserRequest;
@@ -74,6 +75,7 @@ public class UserService {
 
         UserEntity user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario con id " + userId + " no encontrado"));
+        String avatarUrl = AvatarUrlPatch.parse(request.avatarUrl());
 
         if(request.displayName() != null){
             if(request.displayName().trim().isBlank()){
@@ -83,7 +85,7 @@ public class UserService {
         }
 
         if(request.avatarUrl() != null){
-            user.setAvatarUrl(request.avatarUrl());
+            user.setAvatarUrl(avatarUrl);
         }
 
         return UserDto.fromEntity(user);
