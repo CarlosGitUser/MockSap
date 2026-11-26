@@ -8,6 +8,7 @@ import com.learning.mocksap.common.helper.ConversationUtilities;
 import com.learning.mocksap.conversation.dto.request.AddMemberRequest;
 import com.learning.mocksap.conversation.dto.request.CreateDirectConversationRequest;
 import com.learning.mocksap.conversation.dto.request.CreateGroupRequest;
+import com.learning.mocksap.conversation.dto.request.PatchGroupRequest;
 import com.learning.mocksap.conversation.dto.response.*;
 import com.learning.mocksap.conversation.entity.ConversationEntity;
 import com.learning.mocksap.conversation.entity.ConversationMemberEntity;
@@ -239,4 +240,21 @@ public class ConversationService {
                 .orElseThrow(() -> new ResourceNotFoundException("El usuario no es miembro de este grupo."));
     }
 
+    @Transactional
+    public PatchGroupResponse updateGroup(UUID id, UUID subject, PatchGroupRequest request) {
+        ConversationEntity conversation = lockConversationForMember(id, subject);
+        conversationAccessService.requireAdmin(id, subject);
+        requireGroup(conversation);
+
+        if(request.name() != null){
+            if(request.name().trim().isBlank()){
+                throw new IllegalArgumentException("El nombre no es valido");
+            }
+            conversation.setName(request.name().trim());
+        }
+        String avatarUrl = request.avatarUrl() != null ? request.avatarUrl().trim() : null;
+        conversation.setAvatarUrl(avatarUrl);
+
+        return new PatchGroupResponse(conversation.getName() ,conversation.getAvatarUrl());
+    }
 }

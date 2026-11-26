@@ -3,6 +3,7 @@ package com.learning.mocksap.conversation;
 import com.learning.mocksap.conversation.dto.request.AddMemberRequest;
 import com.learning.mocksap.conversation.dto.request.CreateDirectConversationRequest;
 import com.learning.mocksap.conversation.dto.request.CreateGroupRequest;
+import com.learning.mocksap.conversation.dto.request.PatchGroupRequest;
 import com.learning.mocksap.conversation.dto.response.*;
 import com.learning.mocksap.message.MessageService;
 import com.learning.mocksap.message.dto.request.SendMessageRequest;
@@ -19,6 +20,7 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -124,6 +126,16 @@ public class ConversationController {
         service.promoteGroupMember(conversationId, targetUserId, actorId);
         return ResponseEntity.noContent().build();
     }
+
+	@PatchMapping("/{id}")
+	public ResponseEntity<PatchGroupResponse> updateGroup(
+			@PathVariable UUID id,
+			@AuthenticationPrincipal UUID subject,
+			@Valid @RequestBody PatchGroupRequest request
+			){
+		PatchGroupResponse response = service.updateGroup(id, subject, request);
+		return ResponseEntity.ok(response);
+	}
 
 
 }
