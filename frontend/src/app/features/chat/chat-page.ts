@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import {
-  afterNextRender, Component, computed, DestroyRef, ElementRef, inject, Injector, signal, viewChild,
+  afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, signal, viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -411,8 +411,10 @@ export class ChatPage {
   private readonly realtime = inject(ChatRealtimeService);
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly sessionUserId = this.auth.currentUserId();
   private readonly conversationRemoved = new Subject<string>();
   private readonly groupsRemovedDuringListLoad = new Set<string>();
+  private readonly pendingRealtimeMessages = new Map<string, Map<string, Message>>();
   private readonly chatsHeading = viewChild.required<ElementRef<HTMLHeadingElement>>('chatsHeading');
   private readonly conversationHeading = viewChild<ElementRef<HTMLHeadingElement>>('conversationHeading');
   private readonly historyViewport = viewChild<ElementRef<HTMLDivElement>>('historyViewport');
@@ -444,8 +446,11 @@ export class ChatPage {
   protected readonly initials = avatarInitials;
 
   constructor() {
+    effect(() => {
+      if (!this.isCurrentSession()) this.pendingRealtimeMessages.clear();
+    });
     this.realtime.messages$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((message) => {
-      this.applyIncomingMessage(message);
+      this.receiveRealtimeMessage(message);
     });
     void this.loadConversations();
     this.realtime.connect();
@@ -457,8 +462,10 @@ export class ChatPage {
     this.loading.set(true);
     this.listError.set(false);
     try {
-      const listed = await firstValueFrom(this.api.listConversations());
-      if (request !== this.conversationsRequest) return;
+      const listed = await firstValueFrom(this.api.listConversations().pipe(
+        takeUntilDestroyed(this.destroyRef),
+      ), { defaultValue: null });
+      if (!listed || request !== this.conversationsRequest || !this.isCurrentSession()) return;
       const conversations = listed.filter((conversation) => !this.groupsRemovedDuringListLoad.has(conversation.id));
       this.conversations.update((current) => {
         const byId = new Map(conversations.map((conversation) => [conversation.id, conversation]));
@@ -467,6 +474,10 @@ export class ChatPage {
         }
         return [...byId.values()];
       });
+      for (const conversation of conversations) {
+        const pending = this.pendingRealtimeMessages.get(conversation.id);
+        if (pending) this.mergeMessages(conversation.id, [...pending.values()]);
+      }
 
       const groupId = this.pendingGroupId();
       if (groupId) {
@@ -478,9 +489,12 @@ export class ChatPage {
         this.selectConversation(groupId, this.groupCreateButton().nativeElement);
       }
     } catch {
-      if (request === this.conversationsRequest) this.listError.set(true);
+      if (request === this.conversationsRequest && this.isCurrentSession()) this.listError.set(true);
     } finally {
-      if (request === this.conversationsRequest) this.loading.set(false);
+      if (request === this.conversationsRequest) {
+        this.pendingRealtimeMessages.clear();
+        this.loading.set(false);
+      }
     }
   }
 
@@ -613,6 +627,7 @@ export class ChatPage {
 
   private discardGroup(conversationId: string) {
     this.groupsRemovedDuringListLoad.add(conversationId);
+    this.pendingRealtimeMessages.delete(conversationId);
     this.conversations.update((current) => current.filter((conversation) => conversation.id !== conversationId));
     this.groupLeaves.update((current) => withoutConversationEntry(current, conversationId));
     this.history.update((current) => withoutConversationEntry(current, conversationId));
@@ -702,6 +717,24 @@ export class ChatPage {
     }
     this.mergeMessages(conversationId, [message]);
     return true;
+  }
+
+  private isCurrentSession(): boolean {
+    return !this.destroyRef.destroyed && !!this.auth.accessToken()
+      && this.auth.currentUserId() === this.sessionUserId;
+  }
+
+  private receiveRealtimeMessage(message: Message) {
+    if (!this.isCurrentSession() || this.applyIncomingMessage(message)) return;
+
+    const { conversationId, id } = message;
+    // A request that predates the removal cannot confirm that the group is available again.
+    if (this.loading() && this.groupsRemovedDuringListLoad.has(conversationId)) return;
+
+    const pending = this.pendingRealtimeMessages.get(conversationId) ?? new Map<string, Message>();
+    pending.set(id, message);
+    this.pendingRealtimeMessages.set(conversationId, pending);
+    if (!this.loading()) void this.loadConversations();
   }
 
   private activeHistoryViewport(conversationId: string) {

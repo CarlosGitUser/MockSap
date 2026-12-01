@@ -560,7 +560,7 @@ describe('Chat routes', () => {
     expect(page.querySelector('aside [aria-pressed="true"]')).toBe(chats[1]);
   });
 
-  it('does not reinsert a departed group when an earlier conversation list arrives', async () => {
+  it('ignores a late message for a departed group while applying a pending message for a confirmed group', async () => {
     const { harness, page } = await openGroupForLeave();
     const nextGroup: Conversation = { ...createdGroup, id: 'group-2', name: 'Proyecto' };
     const form = await prepareGroup(harness, page);
@@ -568,6 +568,7 @@ describe('Chat routes', () => {
     requests.expectOne({ method: 'POST', url: '/api/conversations/group' })
       .flush({ ...groupResponse, groupId: nextGroup.id }, { status: 201, statusText: 'Created' });
     const earlierList = requests.expectOne({ method: 'GET', url: '/api/conversations' });
+    deliveries.next(realtimeMessage(4, nextGroup.id));
     await render(harness);
 
     leaveButton(page).click();
@@ -575,6 +576,8 @@ describe('Chat routes', () => {
       .flush(null, { status: 204, statusText: 'No Content' });
     await render(harness);
     expect(listedChatNames(page)).toEqual(['Ana']);
+    deliveries.next(realtimeMessage(3, createdGroup.id));
+    requests.expectNone({ method: 'GET', url: '/api/conversations' });
 
     earlierList.flush([createdGroup, nextGroup, conversation]);
     await render(harness);
@@ -582,6 +585,7 @@ describe('Chat routes', () => {
     await render(harness);
     expect(listedChatNames(page)).toEqual(['Proyecto', 'Ana']);
     expect(page.querySelector('section[aria-live] header h2')?.textContent).toBe('Proyecto');
+    expect(messageContents(page)).toEqual(['Mensaje 4']);
   });
 
   it('removes the group when reopening its detail confirms lost access', async () => {
@@ -645,8 +649,8 @@ describe('Chat routes', () => {
     expect(searchPanel.querySelector('ul')).toBeNull();
   });
 
-  async function openComposer() {
-    await restoreSession();
+  async function openComposer(accessToken?: string) {
+    await restoreSession(accessToken);
     const harness = await RouterTestingHarness.create('/chat');
     requests.expectOne('/api/conversations').flush([
       conversation,
@@ -715,6 +719,85 @@ describe('Chat routes', () => {
     return [...page.querySelectorAll('[aria-label="Mensajes"] .message-content')]
       .map((element) => element.textContent);
   }
+
+  async function openListedGroup(harness: RouterTestingHarness, page: HTMLElement) {
+    const button = [...page.querySelectorAll<HTMLButtonElement>('ul[aria-labelledby="conversations-title"] button')]
+      .find((chat) => chat.querySelector('span:not([aria-hidden])')?.textContent === createdGroup.name)!;
+    button.click();
+    flushEmptyHistory(createdGroup.id);
+    await render(harness);
+  }
+
+  it('reuses the pending initial list to confirm a group mentioned by STOMP', async () => {
+    await restoreSession(currentUserToken);
+    const harness = await RouterTestingHarness.create('/chat');
+    const initial = requests.expectOne({ method: 'GET', url: '/api/conversations' });
+    deliveries.next(realtimeMessage(1, createdGroup.id));
+    deliveries.next(realtimeMessage(2, createdGroup.id));
+    requests.expectNone({ method: 'GET', url: '/api/conversations' });
+
+    initial.flush([conversation, createdGroup]);
+    const page = await render(harness);
+    expect(listedChatNames(page)).toEqual(['Ana', 'Equipo']);
+    await openListedGroup(harness, page);
+
+    expect(messageContents(page)).toEqual(['Mensaje 1', 'Mensaje 2']);
+    requests.expectNone({ method: 'GET', url: '/api/conversations' });
+  });
+
+  it('makes one list request for a burst and shows pending messages only after confirmation', async () => {
+    const { harness, page } = await openComposer(currentUserToken);
+    const first = realtimeMessage(1, createdGroup.id);
+    const second = realtimeMessage(2, createdGroup.id);
+    deliveries.next(second);
+    deliveries.next(first);
+    deliveries.next(second);
+    const reload = requests.expectOne({ method: 'GET', url: '/api/conversations' });
+    await render(harness);
+
+    expect(listedChatNames(page)).not.toContain('Equipo');
+    expect(messageContents(page)).toEqual([]);
+    reload.flush([conversation, createdGroup]);
+    await render(harness);
+
+    expect(listedChatNames(page)).toContain('Equipo');
+    expect(page.querySelector('section[aria-live] header h2')?.textContent).toBe('Ana');
+    await openListedGroup(harness, page);
+    expect(messageContents(page)).toEqual([first.content, second.content]);
+    requests.expectNone({ method: 'GET', url: '/api/conversations' });
+  });
+
+  it('discards messages for a group the list did not confirm', async () => {
+    const { harness, page } = await openComposer(currentUserToken);
+    deliveries.next(realtimeMessage(1, createdGroup.id));
+    requests.expectOne({ method: 'GET', url: '/api/conversations' }).flush([conversation]);
+    await render(harness);
+    expect(listedChatNames(page)).not.toContain('Equipo');
+
+    deliveries.next(realtimeMessage(2, createdGroup.id));
+    requests.expectOne({ method: 'GET', url: '/api/conversations' }).flush([conversation, createdGroup]);
+    await render(harness);
+    await openListedGroup(harness, page);
+
+    expect(messageContents(page)).toEqual(['Mensaje 2']);
+  });
+
+  it('discards pending messages and ignores a confirming list response after logout', async () => {
+    const { harness, page } = await openComposer(currentUserToken);
+    deliveries.next(realtimeMessage(1, createdGroup.id));
+    const reload = requests.expectOne({ method: 'GET', url: '/api/conversations' });
+    const logout = TestBed.inject(AuthService).logout();
+    requests.expectOne('/api/auth/logout').flush(null, { status: 204, statusText: 'No Content' });
+    await logout;
+
+    reload.flush([conversation, createdGroup]);
+    deliveries.next(realtimeMessage(2, createdGroup.id));
+    await render(harness);
+
+    expect(listedChatNames(page)).not.toContain('Equipo');
+    expect(messageContents(page)).toEqual([]);
+    requests.expectNone({ method: 'GET', url: '/api/conversations' });
+  });
 
   it.each([true, false])('shows one bubble when STOMP arrives before the POST response=%s', async (stompFirst) => {
     const { harness, page } = await openComposer();
