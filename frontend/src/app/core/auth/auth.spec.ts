@@ -16,6 +16,10 @@ function tokenWithPayload(payload: unknown) {
   return `eyJhbGciOiJIUzI1NiJ9.${base64url}.c2ln`;
 }
 
+function tokenExpiringIn(seconds: number) {
+  return tokenWithPayload({ sub: userId, exp: Math.floor(Date.now() / 1000) + seconds });
+}
+
 describe('Angular auth', () => {
   let auth: AuthService;
   let requests: HttpTestingController;
@@ -33,6 +37,12 @@ describe('Angular auth', () => {
   });
 
   afterEach(() => requests.verify());
+
+  async function signInWithToken(accessToken: string) {
+    const login = firstValueFrom(auth.login('usuario', 'clave'));
+    requests.expectOne('/api/auth/login').flush({ accessToken });
+    await login;
+  }
 
   it('restores a session from the refresh cookie and unlocks the guard', async () => {
     const guard = () => TestBed.runInInjectionContext(() => authGuard(
@@ -109,6 +119,61 @@ describe('Angular auth', () => {
       retry.flush({});
     }
     await Promise.all(responses);
+  });
+
+  it('reuses an access token with enough time left to connect', async () => {
+    const token = tokenExpiringIn(120);
+    await signInWithToken(token);
+
+    expect(await auth.getValidAccessToken()).toBe(token);
+    requests.expectNone('/api/auth/refresh');
+  });
+
+  it.each([
+    ['expired', () => tokenExpiringIn(-60)],
+    ['about to expire', () => tokenExpiringIn(15)],
+    ['missing exp', () => tokenWithPayload({ sub: userId })],
+  ])('shares a refresh when the access token is %s', async (_, createToken) => {
+    await signInWithToken(createToken());
+    const renewed = tokenExpiringIn(900);
+
+    const accessTokens = Promise.all([auth.getValidAccessToken(), auth.getValidAccessToken()]);
+    const refresh = requests.expectOne('/api/auth/refresh');
+    expect(refresh.request.withCredentials).toBe(true);
+    refresh.flush({ accessToken: renewed });
+
+    expect(await accessTokens).toEqual([renewed, renewed]);
+    expect(auth.accessToken()).toBe(renewed);
+  });
+
+  it('returns no access token for an absent session', async () => {
+    expect(await auth.getValidAccessToken()).toBeNull();
+    requests.expectNone('/api/auth/refresh');
+  });
+
+  it('propagates a failed refresh and clears the session', async () => {
+    await signInWithToken(tokenExpiringIn(-60));
+
+    const result = expect(auth.getValidAccessToken()).rejects.toMatchObject({ status: 401 });
+    requests.expectOne('/api/auth/refresh').flush(null, { status: 401, statusText: 'Unauthorized' });
+
+    await result;
+    expect(await auth.getValidAccessToken()).toBeNull();
+  });
+
+  it('withholds the refreshed access token when logout is pending', async () => {
+    await signInWithToken(tokenExpiringIn(-60));
+    const token = auth.getValidAccessToken();
+    const refresh = requests.expectOne('/api/auth/refresh');
+    const logout = auth.logout();
+    expect(await auth.getValidAccessToken()).toBeNull();
+
+    refresh.flush({ accessToken: tokenExpiringIn(900) });
+
+    expect(await token).toBeNull();
+    const logoutRequest = await vi.waitFor(() => requests.expectOne('/api/auth/logout'));
+    logoutRequest.flush(null, { status: 204, statusText: 'No Content' });
+    await logout;
   });
 
   it('sends the logout cookie and clears the in-memory token and identity after 204', async () => {

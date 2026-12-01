@@ -14,8 +14,9 @@ interface TokenResponse {
 }
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const accessTokenRefreshWindowSeconds = 30;
 
-function readAccessTokenUserId(token: string | null): string | null {
+function readAccessTokenClaims(token: string | null): { sub?: unknown; exp?: unknown } | null {
   const payload = token?.match(/^[A-Za-z0-9_-]+\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+$/u)?.[1];
   if (!payload) return null;
 
@@ -23,13 +24,21 @@ function readAccessTokenUserId(token: string | null): string | null {
     const base64 = payload.replaceAll('-', '+').replaceAll('_', '/');
     const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
     const claims: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-    if (!claims || typeof claims !== 'object' || !('sub' in claims)) return null;
-
-    const subject = claims.sub;
-    return typeof subject === 'string' && uuidPattern.test(subject) ? subject.toLowerCase() : null;
+    return claims && typeof claims === 'object' ? claims : null;
   } catch {
     return null;
   }
+}
+
+function readAccessTokenUserId(token: string | null): string | null {
+  const subject = readAccessTokenClaims(token)?.sub;
+  return typeof subject === 'string' && uuidPattern.test(subject) ? subject.toLowerCase() : null;
+}
+
+function isAccessTokenFresh(token: string): boolean {
+  const expiresAt = readAccessTokenClaims(token)?.exp;
+  return typeof expiresAt === 'number' && Number.isFinite(expiresAt)
+    && expiresAt > Date.now() / 1000 + accessTokenRefreshWindowSeconds;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -74,6 +83,17 @@ export class AuthService {
     }
 
     return this.pendingRefresh;
+  }
+
+  async getValidAccessToken(): Promise<string | null> {
+    const token = this.accessToken();
+    if (!token || this.endingSession) return null;
+    if (isAccessTokenFresh(token)) return token;
+
+    const refreshedToken = await firstValueFrom(this.refresh());
+    if (this.endingSession || this.accessToken() !== refreshedToken) return null;
+
+    return isAccessTokenFresh(refreshedToken) ? refreshedToken : null;
   }
 
   async restoreSession() {
