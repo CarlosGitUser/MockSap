@@ -3,9 +3,11 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
+import { Subject } from 'rxjs';
 import { routes } from '../../app.routes';
 import { AuthService, authInterceptor } from '../../core/auth/auth';
-import type { Conversation, CreateGroupResponse, GroupDetails } from '../../core/chat/chat-api';
+import type { Conversation, CreateGroupResponse, GroupDetails, Message } from '../../core/chat/chat-api';
+import { ChatRealtimeService } from '../../core/chat/chat-realtime';
 import { ChatPage } from './chat-page';
 
 const user = { id: 'user-1', username: 'ana', displayName: 'Ana' };
@@ -39,14 +41,26 @@ const groupResponse: CreateGroupResponse = {
 
 describe('Chat routes', () => {
   let requests: HttpTestingController;
+  let deliveries: Subject<Message>;
+  const connectRealtime = vi.fn(() => expect(deliveries.observed).toBe(true));
 
   beforeEach(() => {
+    deliveries = new Subject<Message>();
+    connectRealtime.mockClear();
     TestBed.configureTestingModule({
       providers: [
         provideRouter(routes),
         provideHttpClient(withInterceptors([authInterceptor])),
         provideHttpClientTesting(),
       ],
+    });
+    TestBed.overrideComponent(ChatPage, {
+      set: {
+        providers: [{
+          provide: ChatRealtimeService,
+          useValue: { messages$: deliveries.asObservable(), connect: connectRealtime },
+        }],
+      },
     });
     requests = TestBed.inject(HttpTestingController);
   });
@@ -692,10 +706,107 @@ describe('Chat routes', () => {
     };
   }
 
+  function realtimeMessage(number: number, conversationId = conversation.id): Message {
+    const { messageId, senderId, content, createdAt } = historyMessage(number);
+    return { id: messageId, conversationId, senderId, content, createdAt };
+  }
+
   function messageContents(page: HTMLElement) {
     return [...page.querySelectorAll('[aria-label="Mensajes"] .message-content')]
       .map((element) => element.textContent);
   }
+
+  it.each([true, false])('shows one bubble when STOMP arrives before the POST response=%s', async (stompFirst) => {
+    const { harness, page } = await openComposer();
+    expect(connectRealtime).toHaveBeenCalledTimes(1);
+    const message = realtimeMessage(3);
+    enterDraft(page, message.content);
+    submitMessage(page);
+    const send = requests.expectOne({ method: 'POST', url: messagesUrl });
+    await render(harness);
+
+    const confirm = () => send.flush(message, { status: 201, statusText: 'Created' });
+    const deliver = () => deliveries.next(message);
+
+    if (stompFirst) {
+      deliver();
+      await render(harness);
+      expect(messageContents(page)).toEqual([message.content]);
+      expect(draftField(page).value).toBe(message.content);
+      confirm();
+    } else {
+      confirm();
+      await render(harness);
+      expect(messageContents(page)).toEqual([message.content]);
+      deliver();
+    }
+    await render(harness);
+
+    expect(messageContents(page)).toEqual([message.content]);
+    expect(draftField(page).value).toBe('');
+
+    await harness.navigateByUrl('/login');
+    expect(deliveries.observed).toBe(false);
+  });
+
+  it('merges live messages with a pending history page and keeps the author from history', async () => {
+    const { harness, page, initial } = await openChatWithPendingHistory(currentUserToken);
+    deliveries.next(realtimeMessage(4));
+    deliveries.next(realtimeMessage(3));
+    await render(harness);
+    expect(messageContents(page)).toEqual(['Mensaje 3', 'Mensaje 4']);
+
+    initial.flush({ items: [historyMessage(3), historyMessage(2)], hasMore: false, nextBefore: null });
+    await render(harness);
+    deliveries.next(realtimeMessage(3));
+    await render(harness);
+
+    expect(messageContents(page)).toEqual(['Mensaje 2', 'Mensaje 3', 'Mensaje 4']);
+    expect(page.querySelectorAll('.message-author')[1].textContent).toBe(user.username);
+  });
+
+  it('retains a live message for a known chat while another chat is open', async () => {
+    const { harness, page, chats } = await openComposer();
+    const message = realtimeMessage(3, 'direct-2');
+    deliveries.next(message);
+    await render(harness);
+    expect(messageContents(page)).toEqual([]);
+
+    chats[1].click();
+    flushEmptyHistory('direct-2');
+    await render(harness);
+
+    expect(messageContents(page)).toEqual([message.content]);
+  });
+
+  it('orders live messages by their full timestamps when they arrive out of order within one millisecond', async () => {
+    const { harness, page } = await openComposer();
+    deliveries.next({ ...realtimeMessage(3), id: 'a', createdAt: '2026-11-13T20:00:00.123456Z' });
+    deliveries.next({ ...realtimeMessage(2), id: 'z', createdAt: '2026-11-13T20:00:00.123Z' });
+    await render(harness);
+
+    expect(messageContents(page)).toEqual(['Mensaje 2', 'Mensaje 3']);
+  });
+
+  it('scrolls to the latest live message only when the reader is at the bottom', async () => {
+    const { harness, page } = await openComposer();
+    const viewport = page.querySelector<HTMLElement>('[aria-label="Historial de mensajes"]')!;
+    vi.spyOn(viewport, 'clientHeight', 'get').mockReturnValue(100);
+    const height = vi.spyOn(viewport, 'scrollHeight', 'get').mockReturnValue(300);
+    viewport.scrollTop = 200;
+    deliveries.next(realtimeMessage(2));
+    height.mockReturnValue(340);
+    await render(harness);
+    expect(viewport.scrollTop).toBe(340);
+
+    viewport.scrollTop = 40;
+    deliveries.next(realtimeMessage(3));
+    height.mockReturnValue(380);
+    await render(harness);
+
+    expect(viewport.scrollTop).toBe(40);
+    expect(messageContents(page)).toEqual(['Mensaje 2', 'Mensaje 3']);
+  });
 
   it('labels own, received and system messages and shows their creation times in the local time zone', async () => {
     const { harness, page, initial } = await openChatWithPendingHistory(currentUserToken);

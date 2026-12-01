@@ -9,6 +9,7 @@ import { filter, firstValueFrom, Subject, takeUntil } from 'rxjs';
 import { AuthService, type User } from '../../core/auth/auth';
 import { ChatApi } from '../../core/chat/chat-api';
 import type { Conversation, Message } from '../../core/chat/chat-api';
+import { ChatRealtimeService } from '../../core/chat/chat-realtime';
 import { avatarInitials } from '../../shared/avatar-initials';
 import { GroupCreate } from './group-create';
 import { GroupMembers } from './group-members';
@@ -32,6 +33,23 @@ function withoutConversationEntry<T>(entries: Partial<Record<string, T>>, conver
   return remaining;
 }
 
+function subMillisecondDigits(createdAt: string): number {
+  const fraction = /\.(\d+)(?:Z|[+-]\d{2}:\d{2})$/u.exec(createdAt)?.[1] ?? '';
+  return Number(fraction.slice(3, 9).padEnd(6, '0'));
+}
+
+function compareMessages(left: Message, right: Message): number {
+  const leftTime = Date.parse(left.createdAt);
+  const rightTime = Date.parse(right.createdAt);
+  if (Number.isNaN(leftTime)) return Number.isNaN(rightTime) ? 0 : 1;
+  if (Number.isNaN(rightTime)) return -1;
+
+  // Match the history cursor, which sorts by timestamp precision and then message ID.
+  return leftTime - rightTime
+    || subMillisecondDigits(left.createdAt) - subMillisecondDigits(right.createdAt)
+    || left.id.localeCompare(right.id);
+}
+
 type MessageKind = 'own' | 'received' | 'system' | 'unknown';
 
 const messageTimeFormat = new Intl.DateTimeFormat('es', {
@@ -43,6 +61,7 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
 @Component({
   selector: 'app-chat-page',
   imports: [FormsModule, RouterLink, GroupCreate, GroupMembers],
+  providers: [ChatRealtimeService],
   template: `
     <header class="mb-3 shrink-0 items-center justify-between gap-4 md:flex"
       [class.flex]="!selected()" [class.hidden]="!!selected()">
@@ -389,6 +408,7 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
 export class ChatPage {
   private readonly api = inject(ChatApi);
   private readonly auth = inject(AuthService);
+  private readonly realtime = inject(ChatRealtimeService);
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
   private readonly conversationRemoved = new Subject<string>();
@@ -424,7 +444,11 @@ export class ChatPage {
   protected readonly initials = avatarInitials;
 
   constructor() {
+    this.realtime.messages$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((message) => {
+      this.applyIncomingMessage(message);
+    });
     void this.loadConversations();
+    this.realtime.connect();
   }
 
   protected async loadConversations() {
@@ -629,14 +653,7 @@ export class ChatPage {
       ), { defaultValue: null });
       if (!page || !this.hasConversation(conversationId)) return;
       if (older) this.preserveHistoryPosition(conversationId);
-      this.messages.update((current) => {
-        const existing = current[conversationId] ?? [];
-        const byId = new Map([...page.items].reverse().map((message) => [message.id, message]));
-        for (const message of existing) {
-          byId.set(message.id, { ...message, ...byId.get(message.id) });
-        }
-        return { ...current, [conversationId]: [...byId.values()] };
-      });
+      this.mergeMessages(conversationId, page.items);
       this.history.update((current) => ({
         ...current,
         [conversationId]: {
@@ -653,6 +670,38 @@ export class ChatPage {
         [conversationId]: { ...previous, loading: false, error: true },
       }));
     }
+  }
+
+  private mergeMessages(conversationId: string, incoming: readonly Message[]) {
+    this.messages.update((current) => {
+      const byId = new Map((current[conversationId] ?? []).map((message) => [message.id, message]));
+      for (const message of incoming) {
+        const previous = byId.get(message.id);
+        byId.set(message.id, {
+          ...message,
+          senderUsername: message.senderUsername ?? previous?.senderUsername ?? null,
+        });
+      }
+      return { ...current, [conversationId]: [...byId.values()].sort(compareMessages) };
+    });
+  }
+
+  private applyIncomingMessage(message: Message): boolean {
+    const { conversationId } = message;
+    if (!this.hasConversation(conversationId)) return false;
+
+    const viewport = this.activeHistoryViewport(conversationId);
+    const existing = this.messages()[conversationId] ?? [];
+    if (viewport && !this.history()[conversationId]?.loading && !existing.some((item) => item.id === message.id)) {
+      if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) {
+        this.scrollHistoryToEnd(conversationId, viewport.scrollTop);
+      } else {
+        const newest = existing.at(-1);
+        if (newest && compareMessages(message, newest) < 0) this.preserveHistoryPosition(conversationId);
+      }
+    }
+    this.mergeMessages(conversationId, [message]);
+    return true;
   }
 
   private activeHistoryViewport(conversationId: string) {
@@ -733,18 +782,7 @@ export class ChatPage {
         takeUntil(this.whenConversationRemoved(conversationId)),
         takeUntilDestroyed(this.destroyRef),
       ), { defaultValue: null });
-      if (!message || !this.hasConversation(conversationId)) return;
-      const viewport = this.activeHistoryViewport(conversationId);
-      if (viewport && !this.history()[conversationId]?.loading &&
-          viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) {
-        this.scrollHistoryToEnd(conversationId, viewport.scrollTop);
-      }
-      this.messages.update((current) => {
-        const byId = new Map((current[conversationId] ?? []).map((item) => [item.id, item]));
-        byId.set(message.id, { ...byId.get(message.id), ...message });
-        return { ...current, [conversationId]: [...byId.values()] };
-      });
-      this.updateDraft(conversationId, '');
+      if (message && this.applyIncomingMessage(message)) this.updateDraft(conversationId, '');
     } catch {
       if (this.hasConversation(conversationId)) {
         this.sendErrors.update((current) => ({ ...current, [conversationId]: true }));
