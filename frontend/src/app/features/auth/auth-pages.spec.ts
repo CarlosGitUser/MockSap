@@ -119,37 +119,68 @@ describe('SignInPage', () => {
 });
 
 describe('AccountPage', () => {
-  it('uses the profile avatar URL and falls back to the display name initials on error', async () => {
+  let fixture: ComponentFixture<AccountPage>;
+  let page: HTMLElement;
+  let requests: HttpTestingController;
+  const profile = {
+    id: '123', displayName: 'Ángela Núñez', username: 'angela', avatarUrl: 'https://example.com/angela.png',
+  };
+  const patch = { method: 'PATCH', url: '/api/users/123' };
+
+  beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
     });
-    const fixture = TestBed.createComponent(AccountPage);
-    const requests = TestBed.inject(HttpTestingController);
-    const page = fixture.nativeElement as HTMLElement;
-    const avatarUrl = 'https://example.com/angela.png';
-    requests.expectOne('/api/users/me').flush({
-      id: '123', displayName: 'Ángela Núñez', username: 'angela', avatarUrl,
-    });
+    fixture = TestBed.createComponent(AccountPage);
+    page = fixture.nativeElement;
+    requests = TestBed.inject(HttpTestingController);
+    fixture.detectChanges();
+  });
+
+  afterEach(() => requests.verify());
+
+  async function render() {
     await fixture.whenStable();
     fixture.detectChanges();
+    await fixture.whenStable();
+  }
+
+  async function loadProfile() {
+    requests.expectOne({ method: 'GET', url: '/api/users/me' }).flush(profile);
+    await render();
+  }
+
+  function field(name: 'displayName' | 'avatarUrl') {
+    return page.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+  }
+
+  function enter(name: 'displayName' | 'avatarUrl', value: string) {
+    const input = field(name);
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+  }
+
+  function saveButton() {
+    return page.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  }
+
+  function submit() {
+    page.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    fixture.detectChanges();
+  }
+
+  it('uses the profile avatar URL and falls back to the display name initials on error', async () => {
+    await loadProfile();
 
     const image = page.querySelector('app-avatar img')!;
-    expect(image.getAttribute('src')).toBe(avatarUrl);
+    expect(image.getAttribute('src')).toBe(profile.avatarUrl);
     image.dispatchEvent(new Event('error'));
     fixture.detectChanges();
     expect(page.querySelector('app-avatar')?.textContent?.trim()).toBe('ÁN');
-    requests.verify();
   });
 
   it('announces a pending profile, displays the error and allows retry', async () => {
-    TestBed.configureTestingModule({
-      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
-    });
-    const fixture = TestBed.createComponent(AccountPage);
-    const page = fixture.nativeElement as HTMLElement;
-    const requests = TestBed.inject(HttpTestingController);
-    fixture.detectChanges();
-
     const consult = page.querySelector<HTMLButtonElement>('button.button-secondary')!;
     expect(consult.disabled).toBe(true);
     expect(page.querySelector('[role="status"]')?.textContent).toBe('Consultando perfil…');
@@ -166,6 +197,106 @@ describe('AccountPage', () => {
     expect(page.querySelector('[aria-hidden="true"]')?.textContent).toBe('ÁN');
     expect(page.textContent).toContain('@angela');
     expect(page.querySelector('[role="status"], [role="alert"]')).toBeNull();
-    requests.verify();
+  });
+
+  it('sends only the modified name and replaces the profile with the confirmed response', async () => {
+    await loadProfile();
+    expect(field('displayName').value).toBe(profile.displayName);
+    expect(field('avatarUrl').value).toBe(profile.avatarUrl);
+    expect(saveButton().disabled).toBe(true);
+
+    enter('displayName', '  Ángela Rivera  ');
+    saveButton().click();
+    const request = requests.expectOne(patch);
+    expect(request.request.body).toStrictEqual({ displayName: 'Ángela Rivera' });
+    expect(page.textContent).toContain(profile.displayName);
+    request.flush({ ...profile, displayName: 'Ángela R.' });
+    await render();
+
+    expect(page.textContent).toContain('Ángela R.');
+    expect(field('displayName').value).toBe('Ángela R.');
+    expect(field('avatarUrl').value).toBe(profile.avatarUrl);
+    expect(saveButton().disabled).toBe(true);
+  });
+
+  it('sends an explicit null to remove the avatar and shows initials after confirmation', async () => {
+    await loadProfile();
+    const remove = page.querySelector<HTMLButtonElement>('form button[type="button"]')!;
+    expect(remove.textContent?.trim()).toBe('Quitar avatar');
+    remove.click();
+    fixture.detectChanges();
+
+    saveButton().click();
+    const request = requests.expectOne(patch);
+    expect(request.request.body).toStrictEqual({ avatarUrl: null });
+    expect(page.querySelector('app-avatar img')?.getAttribute('src')).toBe(profile.avatarUrl);
+    request.flush({ ...profile, avatarUrl: null });
+    await render();
+
+    expect(field('avatarUrl').value).toBe('');
+    expect(page.querySelector('app-avatar img')).toBeNull();
+    expect(page.querySelector('app-avatar')?.textContent?.trim()).toBe('ÁN');
+    expect(field('displayName').value).toBe(profile.displayName);
+  });
+
+  it('skips PATCH when the normalized values are unchanged', async () => {
+    await loadProfile();
+    enter('displayName', '  ' + profile.displayName);
+    enter('avatarUrl', profile.avatarUrl + '  ');
+    expect(saveButton().disabled).toBe(true);
+    submit();
+    requests.expectNone(patch);
+  });
+
+  it('rejects names outside 3 to 64 characters and avatar URLs longer than 255 after trimming', async () => {
+    await loadProfile();
+    for (const invalidName of ['  AB  ', 'x'.repeat(65)]) {
+      enter('displayName', invalidName);
+      expect(field('displayName').getAttribute('aria-invalid')).toBe('true');
+      expect(saveButton().disabled).toBe(true);
+      submit();
+      requests.expectNone(patch);
+    }
+
+    enter('displayName', profile.displayName);
+    enter('avatarUrl', 'x'.repeat(256));
+    expect(field('avatarUrl').getAttribute('aria-invalid')).toBe('true');
+    expect(saveButton().disabled).toBe(true);
+    submit();
+    requests.expectNone(patch);
+  });
+
+  it('blocks duplicate submissions and preserves both draft fields for retry after a failed PATCH', async () => {
+    await loadProfile();
+    const displayName = '  Ángela Rivera  ';
+    const avatarUrl = '  https://example.com/nuevo.png  ';
+    enter('displayName', displayName);
+    enter('avatarUrl', avatarUrl);
+
+    submit();
+    submit();
+    const request = requests.expectOne(patch);
+    const changes = { displayName: displayName.trim(), avatarUrl: avatarUrl.trim() };
+    expect(request.request.body).toStrictEqual(changes);
+    expect(saveButton().disabled).toBe(true);
+    expect(saveButton().textContent?.trim()).toBe('Guardando…');
+    request.flush(null, { status: 500, statusText: 'Server error' });
+    await render();
+
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain('No se pudieron guardar los cambios');
+    expect(field('displayName').value).toBe(displayName);
+    expect(field('avatarUrl').value).toBe(avatarUrl);
+    expect(page.textContent).toContain(profile.displayName);
+    expect(page.querySelector('app-avatar img')?.getAttribute('src')).toBe(profile.avatarUrl);
+    expect(saveButton().disabled).toBe(false);
+
+    saveButton().click();
+    const retry = requests.expectOne(patch);
+    expect(retry.request.body).toStrictEqual(changes);
+    retry.flush({ ...profile, ...changes });
+    await render();
+    expect(page.querySelector('[role="alert"]')).toBeNull();
+    expect(page.querySelector('app-avatar img')?.getAttribute('src')).toBe(changes.avatarUrl);
+    expect(saveButton().disabled).toBe(true);
   });
 });

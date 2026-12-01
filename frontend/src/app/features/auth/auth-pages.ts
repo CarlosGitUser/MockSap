@@ -1,5 +1,5 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule, NgForm } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -185,8 +185,13 @@ export class SignInPage {
   }
 }
 
+interface PatchProfileRequest {
+  displayName?: string;
+  avatarUrl?: string | null;
+}
+
 @Component({
-  imports: [RouterLink, Avatar],
+  imports: [FormsModule, RouterLink, Avatar],
   host: { class: 'auth-page' },
   template: `
     <section class="auth-card mx-auto max-w-lg p-5 sm:p-8" aria-labelledby="account-title">
@@ -203,6 +208,46 @@ export class SignInPage {
             <p class="m-0 wrap-break-word text-sm text-muted">{{ '@' + profile.username }}</p>
           </div>
         </div>
+        <form class="mt-5 grid gap-3" aria-label="Editar perfil" (ngSubmit)="save()"
+          [attr.aria-busy]="saving()">
+          <fieldset class="m-0 grid min-w-0 gap-3 border-0 p-0"
+            [disabled]="loading() || saving() || signingOut()">
+            <label class="grid gap-1 text-sm font-medium">
+              Nombre visible
+              <input name="displayName" class="min-w-0" autocomplete="nickname"
+                [ngModel]="draftName()" (ngModelChange)="draftName.set($event)"
+                [attr.aria-invalid]="invalidName() ? 'true' : null"
+                [attr.aria-describedby]="invalidName() ? 'profile-name-error' : null">
+            </label>
+            @if (invalidName()) {
+              <p id="profile-name-error" class="m-0 text-sm text-danger">
+                Escribe un nombre de 3 a 64 caracteres.
+              </p>
+            }
+            <label class="grid gap-1 text-sm font-medium">
+              URL del avatar
+              <input name="avatarUrl" class="min-w-0" inputmode="url" autocomplete="off"
+                [ngModel]="draftAvatarUrl()" (ngModelChange)="draftAvatarUrl.set($event)"
+                [attr.aria-invalid]="invalidAvatar() ? 'true' : null"
+                [attr.aria-describedby]="invalidAvatar() ? 'profile-avatar-error' : null">
+            </label>
+            @if (invalidAvatar()) {
+              <p id="profile-avatar-error" class="m-0 text-sm text-danger">
+                La URL del avatar admite hasta 255 caracteres.
+              </p>
+            }
+            @if (draftAvatarUrl()) {
+              <button type="button" class="button-secondary justify-self-start"
+                (click)="draftAvatarUrl.set('')">Quitar avatar</button>
+            }
+          </fieldset>
+          @if (saveError()) {
+            <p role="alert" class="m-0 rounded-lg bg-danger-soft px-3 py-2 text-sm">{{ saveError() }}</p>
+          }
+          <button type="submit" class="justify-self-start" [disabled]="!canSave()">
+            {{ saving() ? 'Guardando…' : 'Guardar cambios' }}
+          </button>
+        </form>
       }
       @if (loading()) {
         <p role="status" class="mt-3 mb-0 rounded-lg bg-accent-subtle px-3 py-2 text-sm text-muted">Consultando perfil…</p>
@@ -211,11 +256,12 @@ export class SignInPage {
         <p role="alert" class="mt-3 mb-0 rounded-lg bg-danger-soft px-3 py-2 text-sm">{{ error() }}</p>
       }
       <div class="mt-5 grid gap-2 sm:grid-cols-2">
-        <button type="button" class="button-secondary" (click)="load()" [disabled]="loading() || signingOut()">
+        <button type="button" class="button-secondary" (click)="load()"
+          [disabled]="loading() || saving() || signingOut()">
           Consultar mi perfil
         </button>
         <button type="button" class="bg-danger-soft text-danger enabled:hover:bg-danger enabled:hover:text-surface"
-          (click)="logout()" [disabled]="signingOut()">
+          (click)="logout()" [disabled]="saving() || signingOut()">
           {{ signingOut() ? 'Cerrando sesión…' : 'Cerrar sesión' }}
         </button>
       </div>
@@ -230,17 +276,41 @@ export class AccountPage {
   protected readonly error = signal('');
   protected readonly loading = signal(false);
   protected readonly signingOut = signal(false);
+  protected readonly draftName = signal('');
+  protected readonly draftAvatarUrl = signal('');
+  protected readonly saving = signal(false);
+  protected readonly saveError = signal('');
+  private readonly changes = computed((): PatchProfileRequest => {
+    const profile = this.user();
+    if (!profile) return {};
+
+    const displayName = this.draftName().trim();
+    const avatarUrl = this.draftAvatarUrl().trim() || null;
+    const changes: PatchProfileRequest = {};
+    if (displayName !== (profile.displayName || '').trim()) changes.displayName = displayName;
+    if (avatarUrl !== (profile.avatarUrl?.trim() || null)) changes.avatarUrl = avatarUrl;
+    return changes;
+  });
+  protected readonly invalidName = computed(() => {
+    const { displayName } = this.changes();
+    return displayName !== undefined && (displayName.length < 3 || displayName.length > 64);
+  });
+  protected readonly invalidAvatar = computed(() => (this.changes().avatarUrl?.length ?? 0) > 255);
+  protected readonly canSave = computed(() =>
+    !this.loading() && !this.saving() && !this.signingOut()
+    && !this.invalidName() && !this.invalidAvatar() && Object.keys(this.changes()).length > 0,
+  );
 
   constructor() {
     void this.load();
   }
 
   protected async load() {
-    if (this.loading() || this.signingOut()) return;
+    if (this.loading() || this.saving() || this.signingOut()) return;
     this.loading.set(true);
     this.error.set('');
     try {
-      this.user.set(await firstValueFrom(this.http.get<User>('/api/users/me')));
+      this.applyProfile(await firstValueFrom(this.http.get<User>('/api/users/me')));
     } catch {
       this.error.set('No se pudo consultar el perfil.');
     } finally {
@@ -248,7 +318,31 @@ export class AccountPage {
     }
   }
 
+  protected async save() {
+    const profile = this.user();
+    if (!profile || !this.canSave()) return;
+    const url = `/api/users/${encodeURIComponent(profile.id)}`;
+    const changes = this.changes();
+    this.saving.set(true);
+    this.saveError.set('');
+    try {
+      this.applyProfile(await firstValueFrom(this.http.patch<User>(url, changes)));
+    } catch {
+      this.saveError.set('No se pudieron guardar los cambios. Vuelve a intentarlo.');
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  private applyProfile(profile: User) {
+    this.user.set(profile);
+    this.draftName.set(profile.displayName || '');
+    this.draftAvatarUrl.set(profile.avatarUrl || '');
+    this.saveError.set('');
+  }
+
   protected async logout() {
+    if (this.saving() || this.signingOut()) return;
     this.signingOut.set(true);
     this.error.set('');
     try {
