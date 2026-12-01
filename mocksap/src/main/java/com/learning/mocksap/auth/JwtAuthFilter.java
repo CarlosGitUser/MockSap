@@ -30,12 +30,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         if (header != null && header.regionMatches(true, 0, "Bearer ", 0, 7)) {
             String token = header.substring(7).trim();
             try {
-                var claims = jwtService.parse(token);
-                String subject = claims.getSubject();
-                UUID userId = UUID.fromString(subject);
-                if (!userId.toString().equalsIgnoreCase(subject)) {
-                    throw new IllegalArgumentException("El subject del JWT debe tener formato UUID");
-                }
+                UUID userId = JwtService.requireUserId(jwtService.parse(token));
                 var auth = new UsernamePasswordAuthenticationToken(
                         userId, null, List.of());
                 SecurityContextHolder.getContext().setAuthentication(auth);

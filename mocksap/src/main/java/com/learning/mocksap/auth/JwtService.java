@@ -42,4 +42,13 @@ public class JwtService {
         }
         return claims;
     }
+
+    static UUID requireUserId(Claims claims) {
+        String subject = claims.getSubject();
+        UUID userId = UUID.fromString(subject);
+        if (!userId.toString().equalsIgnoreCase(subject)) {
+            throw new IllegalArgumentException("El subject del JWT debe tener formato UUID");
+        }
+        return userId;
+    }
 }
