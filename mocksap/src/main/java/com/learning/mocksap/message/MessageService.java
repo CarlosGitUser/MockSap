@@ -5,9 +5,11 @@ import com.learning.mocksap.common.helper.ConversationAccessService;
 import com.learning.mocksap.conversation.entity.ConversationEntity;
 import com.learning.mocksap.conversation.entity.ConversationMemberEntity;
 import com.learning.mocksap.message.dto.request.SendMessageRequest;
+import com.learning.mocksap.message.dto.response.MessageCreated;
 import com.learning.mocksap.message.dto.response.MessageDto;
 import com.learning.mocksap.message.dto.response.MessageHistoryResponse;
 import com.learning.mocksap.message.dto.response.MessageResponse;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -26,10 +28,12 @@ public class MessageService {
 
     private final ConversationAccessService conversationAccessService;
     private final MessageRepository messageRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
-    public MessageService(ConversationAccessService conversationAccessService, MessageRepository messageRepository) {
+    public MessageService(ConversationAccessService conversationAccessService, MessageRepository messageRepository, ApplicationEventPublisher eventPublisher) {
         this.conversationAccessService = conversationAccessService;
         this.messageRepository = messageRepository;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -38,12 +42,18 @@ public class MessageService {
         MessageEntity message = new MessageEntity(
                 membership.getConversation(), membership.getMember(), MessageType.TEXT, request.content());
         MessageEntity saved = messageRepository.save(message);
-        return MessageResponse.fromEntity(saved);
+        MessageResponse response = MessageResponse.fromEntity(saved);
+
+        eventPublisher.publishEvent(new MessageCreated(response));
+        return response;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void recordSystemMessage(ConversationEntity conversation, String content) {
-        messageRepository.save(new MessageEntity(conversation, null, MessageType.SYSTEM, content));
+        MessageEntity saved = messageRepository.save(new MessageEntity(conversation, null, MessageType.SYSTEM, content));
+        MessageResponse response = MessageResponse.fromEntity(saved);
+
+        eventPublisher.publishEvent(new MessageCreated(response));
     }
 
     @Transactional(readOnly = true)
