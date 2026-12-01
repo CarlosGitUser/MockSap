@@ -4,8 +4,9 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthService, authInterceptor } from '../auth/auth';
+import type { User } from '../auth/auth';
 import { ChatApi } from './chat-api';
-import type { Conversation, CreateGroupResponse, GroupDetails, GroupMember, Message } from './chat-api';
+import type { Conversation, CreateGroupResponse, GroupDetails, GroupMember, Message, PatchGroupResponse } from './chat-api';
 
 const user = { id: 'user-1', username: 'ana', displayName: 'Ana' };
 const conversation: Conversation = {
@@ -58,12 +59,13 @@ describe('ChatApi', () => {
   afterEach(() => requests.verify());
 
   it('sends the username prefix as a search parameter and returns matching users', async () => {
+    const match: User = { ...user, avatarUrl: 'https://example.com/ana.png' };
     const result = firstValueFrom(api.searchUsers('an&'));
     const request = requests.expectOne({ method: 'GET', url: '/api/users?search=an%26' });
     expect(request.request.params.get('search')).toBe('an&');
     expect(request.request.body).toBeNull();
-    request.flush([user]);
-    expect(await result).toEqual([user]);
+    request.flush([match]);
+    expect(await result).toEqual([match]);
   });
 
   it('lists conversations using the current session bearer token', async () => {
@@ -113,6 +115,24 @@ describe('ChatApi', () => {
     expect(request.request.body).toBeNull();
     request.flush(details);
     expect(await result).toEqual(details);
+  });
+
+  it('patches the encoded group URL with only the name and returns the saved avatar', async () => {
+    const result = firstValueFrom(api.updateGroup(groupId, { name: 'Equipo' }));
+    const request = requests.expectOne({ method: 'PATCH', url: '/api/conversations/group%2F1' });
+    expect(request.request.body).toStrictEqual({ name: 'Equipo' });
+    const updated: PatchGroupResponse = { name: 'Equipo', avatarUrl: 'https://example.com/group.png' };
+    request.flush(updated);
+    expect(await result).toEqual(updated);
+  });
+
+  it('sends an explicit null to remove the group avatar without changing the name', async () => {
+    const result = firstValueFrom(api.updateGroup(groupId, { avatarUrl: null }));
+    const request = requests.expectOne({ method: 'PATCH', url: '/api/conversations/group%2F1' });
+    expect(request.request.body).toStrictEqual({ avatarUrl: null });
+    const updated: PatchGroupResponse = { name: 'Amigos', avatarUrl: null };
+    request.flush(updated);
+    expect(await result).toEqual(updated);
   });
 
   it('posts the username and returns the added user on HTTP 200', async () => {

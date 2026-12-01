@@ -42,6 +42,16 @@ export interface GroupDetails {
   members: GroupMember[];
 }
 
+export interface PatchGroupRequest {
+  name?: string;
+  avatarUrl?: string | null;
+}
+
+export interface PatchGroupResponse {
+  name: string;
+  avatarUrl: string | null;
+}
+
 type AddedGroupMember = Omit<User, 'displayName'> & { displayName: string | null };
 
 export interface Message {
@@ -98,6 +108,11 @@ export class ChatApi {
   getGroupDetails(conversationId: string) {
     const id = encodeURIComponent(conversationId);
     return this.http.get<GroupDetails>(`${conversationsUrl}/${id}`);
+  }
+
+  updateGroup(conversationId: string, request: PatchGroupRequest) {
+    const id = encodeURIComponent(conversationId);
+    return this.http.patch<PatchGroupResponse>(`${conversationsUrl}/${id}`, request);
   }
 
   addGroupMember(conversationId: string, username: string) {
