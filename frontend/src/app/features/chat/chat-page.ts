@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import {
-  afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, signal, viewChild,
+  afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, signal, untracked, viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -20,6 +20,11 @@ interface MessageHistoryState {
   error: boolean;
   hasMore: boolean;
   nextBefore: string | null;
+}
+
+interface HistoryRecovery {
+  anchorId: string | null;
+  loading: boolean;
 }
 
 interface GroupLeaveState {
@@ -415,6 +420,8 @@ export class ChatPage {
   private readonly conversationRemoved = new Subject<string>();
   private readonly groupsRemovedDuringListLoad = new Set<string>();
   private readonly pendingRealtimeMessages = new Map<string, Map<string, Message>>();
+  private readonly historyRecoveries = new Map<string, HistoryRecovery>();
+  private readonly historyRecoveryInterrupted = new Subject<void>();
   private readonly chatsHeading = viewChild.required<ElementRef<HTMLHeadingElement>>('chatsHeading');
   private readonly conversationHeading = viewChild<ElementRef<HTMLHeadingElement>>('conversationHeading');
   private readonly historyViewport = viewChild<ElementRef<HTMLDivElement>>('historyViewport');
@@ -447,7 +454,23 @@ export class ChatPage {
 
   constructor() {
     effect(() => {
-      if (!this.isCurrentSession()) this.pendingRealtimeMessages.clear();
+      if (this.isCurrentSession()) return;
+      this.pendingRealtimeMessages.clear();
+      this.historyRecoveries.clear();
+      this.historyRecoveryInterrupted.next();
+    });
+    effect(() => {
+      const status = this.realtime.status();
+      untracked(() => {
+        if (status !== 'connected') {
+          this.historyRecoveryInterrupted.next();
+          if (status === 'reconnecting') this.markHistoryForRecovery();
+          return;
+        }
+
+        const conversationId = this.selectedId();
+        if (conversationId) void this.recoverHistory(conversationId);
+      });
     });
     this.realtime.messages$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((message) => {
       this.receiveRealtimeMessage(message);
@@ -554,8 +577,9 @@ export class ChatPage {
     this.selectedId.set(conversationId);
     if (!this.history()[conversationId]?.loaded) {
       void this.loadHistory(conversationId);
-    } else if (changed) {
-      this.scrollHistoryToEnd(conversationId);
+    } else {
+      if (changed) this.scrollHistoryToEnd(conversationId);
+      void this.recoverHistory(conversationId);
     }
 
     afterNextRender(() => {
@@ -628,6 +652,7 @@ export class ChatPage {
   private discardGroup(conversationId: string) {
     this.groupsRemovedDuringListLoad.add(conversationId);
     this.pendingRealtimeMessages.delete(conversationId);
+    this.historyRecoveries.delete(conversationId);
     this.conversations.update((current) => current.filter((conversation) => conversation.id !== conversationId));
     this.groupLeaves.update((current) => withoutConversationEntry(current, conversationId));
     this.history.update((current) => withoutConversationEntry(current, conversationId));
@@ -676,7 +701,13 @@ export class ChatPage {
           hasMore: page.hasMore, nextBefore: page.nextBefore,
         },
       }));
-      if (!older) this.scrollHistoryToEnd(conversationId);
+      if (!older) {
+        this.scrollHistoryToEnd(conversationId);
+        if (!previous.loaded && (this.historyRecoveries.has(conversationId) || this.realtime.status() === 'reconnecting')) {
+          this.historyRecoveries.set(conversationId, { anchorId: page.items[0]?.id ?? null, loading: false });
+          if (this.selectedId() === conversationId) void this.recoverHistory(conversationId);
+        }
+      }
     } catch {
       if (!this.hasConversation(conversationId)) return;
       if (older) this.preserveHistoryPosition(conversationId);
@@ -684,6 +715,66 @@ export class ChatPage {
         ...current,
         [conversationId]: { ...previous, loading: false, error: true },
       }));
+    }
+  }
+
+  private markHistoryForRecovery() {
+    for (const [conversationId, history] of Object.entries(this.history())) {
+      if ((!history?.loaded && !history?.loading) || this.historyRecoveries.has(conversationId)) continue;
+      const anchorId = history.loaded ? this.messages()[conversationId]?.at(-1)?.id ?? null : null;
+      this.historyRecoveries.set(conversationId, { anchorId, loading: false });
+    }
+  }
+
+  private async recoverHistory(conversationId: string) {
+    const recovery = this.historyRecoveries.get(conversationId);
+    if (!recovery || recovery.loading || !this.history()[conversationId]?.loaded
+        || this.realtime.status() !== 'connected' || !this.isCurrentSession()) return;
+
+    recovery.loading = true;
+    const incoming: Message[] = [];
+    let before: string | undefined;
+    try {
+      while (true) {
+        const page = await firstValueFrom(this.api.getMessageHistory(conversationId, before).pipe(
+          takeUntil(this.historyRecoveryInterrupted),
+          takeUntil(this.whenConversationRemoved(conversationId)),
+          takeUntilDestroyed(this.destroyRef),
+        ), { defaultValue: null });
+        if (!page || !this.isCurrentSession() || this.historyRecoveries.get(conversationId) !== recovery
+            || this.realtime.status() !== 'connected') return;
+
+        const anchorIndex = page.items.findIndex((message) => message.id === recovery.anchorId);
+        incoming.push(...(anchorIndex < 0 ? page.items : page.items.slice(0, anchorIndex + 1)));
+
+        if (recovery.anchorId === null) {
+          // A previously empty history gets its first cursor here.
+          this.history.update((current) => {
+            const history = current[conversationId];
+            if (!history) return current;
+            return {
+              ...current,
+              [conversationId]: { ...history, hasMore: page.hasMore, nextBefore: page.nextBefore },
+            };
+          });
+        }
+
+        if (recovery.anchorId === null || anchorIndex >= 0 || !page.hasMore) {
+          this.mergeArrivingMessages(conversationId, incoming);
+          this.historyRecoveries.delete(conversationId);
+          return;
+        }
+        if (!page.nextBefore || page.nextBefore === before) return;
+        before = page.nextBefore;
+      }
+    } catch (error: unknown) {
+      const group = this.conversations().find(({ id, type }) => id === conversationId && type === 'GROUP');
+      if (group && this.isCurrentSession() && this.historyRecoveries.get(conversationId) === recovery
+          && error instanceof HttpErrorResponse && (error.status === 403 || error.status === 404)) {
+        this.removeUnavailableGroup(conversationId);
+      }
+    } finally {
+      recovery.loading = false;
     }
   }
 
@@ -705,18 +796,28 @@ export class ChatPage {
     const { conversationId } = message;
     if (!this.hasConversation(conversationId)) return false;
 
+    // A POST can confirm while the socket is down, before the connection effect runs.
+    if (this.realtime.status() === 'reconnecting') this.markHistoryForRecovery();
+    this.mergeArrivingMessages(conversationId, [message]);
+    return true;
+  }
+
+  private mergeArrivingMessages(conversationId: string, incoming: readonly Message[]) {
     const viewport = this.activeHistoryViewport(conversationId);
-    const existing = this.messages()[conversationId] ?? [];
-    if (viewport && !this.history()[conversationId]?.loading && !existing.some((item) => item.id === message.id)) {
-      if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) {
+    if (viewport && !this.history()[conversationId]?.loading) {
+      const existing = this.messages()[conversationId] ?? [];
+      const knownIds = new Set(existing.map((message) => message.id));
+      const additions = incoming.filter((message) => !knownIds.has(message.id));
+      if (additions.length && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) {
         this.scrollHistoryToEnd(conversationId, viewport.scrollTop);
       } else {
         const newest = existing.at(-1);
-        if (newest && compareMessages(message, newest) < 0) this.preserveHistoryPosition(conversationId);
+        if (newest && additions.some((message) => compareMessages(message, newest) < 0)) {
+          this.preserveHistoryPosition(conversationId);
+        }
       }
     }
-    this.mergeMessages(conversationId, [message]);
-    return true;
+    this.mergeMessages(conversationId, incoming);
   }
 
   private isCurrentSession(): boolean {

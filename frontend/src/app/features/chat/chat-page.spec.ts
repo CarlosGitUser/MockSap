@@ -1,5 +1,6 @@
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
@@ -7,7 +8,7 @@ import { Subject } from 'rxjs';
 import { routes } from '../../app.routes';
 import { AuthService, authInterceptor } from '../../core/auth/auth';
 import type { Conversation, CreateGroupResponse, GroupDetails, Message } from '../../core/chat/chat-api';
-import { ChatRealtimeService } from '../../core/chat/chat-realtime';
+import { ChatRealtimeService, type ChatConnectionStatus } from '../../core/chat/chat-realtime';
 import { ChatPage } from './chat-page';
 
 const user = { id: 'user-1', username: 'ana', displayName: 'Ana' };
@@ -42,10 +43,12 @@ const groupResponse: CreateGroupResponse = {
 describe('Chat routes', () => {
   let requests: HttpTestingController;
   let deliveries: Subject<Message>;
+  const connectionStatus = signal<ChatConnectionStatus>('disconnected');
   const connectRealtime = vi.fn(() => expect(deliveries.observed).toBe(true));
 
   beforeEach(() => {
     deliveries = new Subject<Message>();
+    connectionStatus.set('disconnected');
     connectRealtime.mockClear();
     TestBed.configureTestingModule({
       providers: [
@@ -58,7 +61,7 @@ describe('Chat routes', () => {
       set: {
         providers: [{
           provide: ChatRealtimeService,
-          useValue: { messages$: deliveries.asObservable(), connect: connectRealtime },
+          useValue: { messages$: deliveries.asObservable(), status: connectionStatus, connect: connectRealtime },
         }],
       },
     });
@@ -930,6 +933,163 @@ describe('Chat routes', () => {
   function historyAction(page: HTMLElement) {
     return page.querySelector<HTMLButtonElement>('[aria-label="Historial de mensajes"] > button')!;
   }
+
+  async function changeConnectionStatus(harness: RouterTestingHarness, status: ChatConnectionStatus) {
+    connectionStatus.set(status);
+    await render(harness);
+  }
+
+  it('recovers multiple pages after a drop, deduplicates STOMP and retains the older history cursor', async () => {
+    const { harness, page, initial } = await openChatWithPendingHistory(currentUserToken);
+    initial.flush({ items: [historyMessage(3), historyMessage(2)], hasMore: true, nextBefore: 'message-2' });
+    await changeConnectionStatus(harness, 'connected');
+    requests.expectNone({ method: 'GET', url: `${messagesUrl}?limit=30` });
+    await changeConnectionStatus(harness, 'reconnecting');
+    requests.expectNone({ method: 'GET', url: `${messagesUrl}?limit=30` });
+
+    await changeConnectionStatus(harness, 'connected');
+    const latest = requests.expectOne({ method: 'GET', url: `${messagesUrl}?limit=30` });
+    deliveries.next(realtimeMessage(6));
+    latest.flush({ items: [historyMessage(6), historyMessage(5)], hasMore: true, nextBefore: 'message-5' });
+    await render(harness);
+    requests.expectOne({ method: 'GET', url: `${messagesUrl}?limit=30&before=message-5` }).flush({
+      items: [historyMessage(4), historyMessage(3), historyMessage(2), historyMessage(1)],
+      hasMore: true,
+      nextBefore: 'message-1',
+    });
+    await render(harness);
+
+    expect(messageContents(page)).toEqual(['Mensaje 2', 'Mensaje 3', 'Mensaje 4', 'Mensaje 5', 'Mensaje 6']);
+    requests.expectNone((request) => request.method === 'GET' && request.url === messagesUrl);
+    historyAction(page).click();
+    requests.expectOne({ method: 'GET', url: `${messagesUrl}?limit=30&before=message-2` })
+      .flush({ items: [historyMessage(1)], hasMore: false, nextBefore: null });
+    await render(harness);
+    expect(messageContents(page)).toEqual([
+      'Mensaje 1', 'Mensaje 2', 'Mensaje 3', 'Mensaje 4', 'Mensaje 5', 'Mensaje 6',
+    ]);
+  });
+
+  it('recovers a cached background chat only when it is selected', async () => {
+    const { harness, page, initial, chats } = await openChatWithPendingHistory(currentUserToken);
+    initial.flush({ items: [historyMessage(3)], hasMore: false, nextBefore: null });
+    await render(harness);
+    chats[1].click();
+    const otherMessagesUrl = '/api/conversations/direct-2/messages?limit=30';
+    requests.expectOne(otherMessagesUrl).flush({ items: [historyMessage(10)], hasMore: false, nextBefore: null });
+    await render(harness);
+    chats[0].click();
+    await changeConnectionStatus(harness, 'reconnecting');
+    await changeConnectionStatus(harness, 'connected');
+    requests.expectOne(`${messagesUrl}?limit=30`).flush({
+      items: [historyMessage(4), historyMessage(3)], hasMore: false, nextBefore: null,
+    });
+    await render(harness);
+    expect(messageContents(page)).toEqual(['Mensaje 3', 'Mensaje 4']);
+    requests.expectNone(otherMessagesUrl);
+
+    chats[1].click();
+    chats[1].click();
+    requests.expectOne(otherMessagesUrl).flush({ items: [historyMessage(11), historyMessage(10)], hasMore: false,
+      nextBefore: null });
+    await render(harness);
+    expect(messageContents(page)).toEqual(['Mensaje 10', 'Mensaje 11']);
+  });
+
+  it('recovers the gap before a POST that was confirmed during the outage', async () => {
+    const { harness, page, initial } = await openChatWithPendingHistory(currentUserToken);
+    initial.flush({ items: [historyMessage(3)], hasMore: false, nextBefore: null });
+    await changeConnectionStatus(harness, 'connected');
+    enterDraft(page, 'Mensaje 5');
+    submitMessage(page);
+    const send = requests.expectOne({ method: 'POST', url: messagesUrl });
+    await render(harness);
+    connectionStatus.set('reconnecting');
+    send.flush(realtimeMessage(5), { status: 201, statusText: 'Created' });
+    await render(harness);
+    expect(messageContents(page)).toEqual(['Mensaje 3', 'Mensaje 5']);
+
+    await changeConnectionStatus(harness, 'connected');
+    requests.expectOne(`${messagesUrl}?limit=30`).flush({
+      items: [historyMessage(5), historyMessage(4), historyMessage(3)], hasMore: false, nextBefore: null,
+    });
+    await render(harness);
+    expect(messageContents(page)).toEqual(['Mensaje 3', 'Mensaje 4', 'Mensaje 5']);
+  });
+
+  it('uses the first recovered page to initialize the older cursor for an empty chat', async () => {
+    const { harness, page } = await openComposer(currentUserToken);
+    await changeConnectionStatus(harness, 'reconnecting');
+    await changeConnectionStatus(harness, 'connected');
+    requests.expectOne(`${messagesUrl}?limit=30`).flush({
+      items: [historyMessage(4), historyMessage(3)], hasMore: true, nextBefore: 'message-3',
+    });
+    await render(harness);
+    expect(messageContents(page)).toEqual(['Mensaje 3', 'Mensaje 4']);
+    requests.expectNone((request) => request.method === 'GET' && request.url === messagesUrl);
+
+    historyAction(page).click();
+    requests.expectOne(`${messagesUrl}?limit=30&before=message-3`).flush({
+      items: [historyMessage(2)], hasMore: false, nextBefore: null,
+    });
+    await render(harness);
+    expect(messageContents(page)).toEqual(['Mensaje 2', 'Mensaje 3', 'Mensaje 4']);
+  });
+
+  it('uses a pending initial history response as the recovery anchor', async () => {
+    const { harness, page, initial } = await openChatWithPendingHistory(currentUserToken);
+    await changeConnectionStatus(harness, 'reconnecting');
+    await changeConnectionStatus(harness, 'connected');
+    requests.expectNone(`${messagesUrl}?limit=30`);
+
+    initial.flush({ items: [historyMessage(3), historyMessage(2)], hasMore: true, nextBefore: 'message-2' });
+    await render(harness);
+    requests.expectOne(`${messagesUrl}?limit=30`).flush({
+      items: [historyMessage(4), historyMessage(3)], hasMore: true, nextBefore: 'message-3',
+    });
+    await render(harness);
+    expect(messageContents(page)).toEqual(['Mensaje 2', 'Mensaje 3', 'Mensaje 4']);
+    requests.expectNone((request) => request.method === 'GET' && request.url === messagesUrl);
+  });
+
+  it('cancels recovery on a second drop and still uses the original anchor', async () => {
+    const { harness, page, initial } = await openChatWithPendingHistory(currentUserToken);
+    initial.flush({ items: [historyMessage(3)], hasMore: false, nextBefore: null });
+    await render(harness);
+    await changeConnectionStatus(harness, 'reconnecting');
+    await changeConnectionStatus(harness, 'connected');
+    const interrupted = requests.expectOne(`${messagesUrl}?limit=30`);
+    deliveries.next(realtimeMessage(5));
+    await changeConnectionStatus(harness, 'reconnecting');
+    expect(interrupted.cancelled).toBe(true);
+
+    await changeConnectionStatus(harness, 'connected');
+    requests.expectOne(`${messagesUrl}?limit=30`).flush({
+      items: [historyMessage(5), historyMessage(4)], hasMore: true, nextBefore: 'message-4',
+    });
+    await render(harness);
+    requests.expectOne(`${messagesUrl}?limit=30&before=message-4`).flush({
+      items: [historyMessage(3)], hasMore: false, nextBefore: null,
+    });
+    await render(harness);
+    expect(messageContents(page)).toEqual(['Mensaje 3', 'Mensaje 4', 'Mensaje 5']);
+  });
+
+  it('cancels an in-flight history recovery when leaving a group', async () => {
+    const { harness, page } = await openGroupForLeave();
+    await changeConnectionStatus(harness, 'reconnecting');
+    await changeConnectionStatus(harness, 'connected');
+    const recovery = requests.expectOne(`${groupDetailsUrl}/messages?limit=30`);
+
+    leaveButton(page).click();
+    requests.expectOne({ method: 'DELETE', url: leaveGroupUrl })
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await render(harness);
+
+    expect(recovery.cancelled).toBe(true);
+    expect(listedChatNames(page)).toEqual(['Ana']);
+    expect(messageContents(page)).toEqual([]);
+  });
 
   function backToChats(page: HTMLElement) {
     page.querySelector<HTMLButtonElement>('section[aria-live] header button')!.click();
