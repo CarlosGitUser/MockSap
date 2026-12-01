@@ -15,10 +15,11 @@ import { FormsModule } from '@angular/forms';
 import { finalize } from 'rxjs';
 import { AuthService, type User } from '../../core/auth/auth';
 import { ChatApi } from '../../core/chat/chat-api';
+import { Avatar } from '../../shared/avatar';
 
 @Component({
   selector: 'app-group-create',
-  imports: [FormsModule],
+  imports: [FormsModule, Avatar],
   template: `
     <section id="group-creator" aria-labelledby="group-create-title"
       class="min-w-0 rounded-xl bg-accent-subtle p-3">
@@ -51,12 +52,14 @@ import { ChatApi } from '../../core/chat/chat-api';
             @if (users.length) {
               <ul class="m-0 grid list-none gap-1 p-0" aria-label="Resultados de invitación">
                 @for (user of users; track user.id) {
+                  @let name = (user.displayName || '').trim();
                   <li class="min-w-0">
-                    <button type="button" class="button-secondary flex w-full justify-between gap-2 text-left"
+                    <button type="button" class="button-secondary flex w-full items-center gap-2 text-left"
                       (click)="addInvitee(user)">
-                      <span class="min-w-0">
-                        @if (user.displayName; as displayName) {
-                          <span class="block truncate">{{ displayName }}</span>
+                      <app-avatar class="h-7 basis-7" [label]="name || user.username" [url]="user.avatarUrl" />
+                      <span class="min-w-0 flex-1">
+                        @if (name) {
+                          <span class="block truncate">{{ name }}</span>
                         }
                         <span class="block truncate text-xs text-muted">{{ '@' + user.username }}</span>
                       </span>

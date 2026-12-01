@@ -119,6 +119,28 @@ describe('SignInPage', () => {
 });
 
 describe('AccountPage', () => {
+  it('uses the profile avatar URL and falls back to the display name initials on error', async () => {
+    TestBed.configureTestingModule({
+      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+    });
+    const fixture = TestBed.createComponent(AccountPage);
+    const requests = TestBed.inject(HttpTestingController);
+    const page = fixture.nativeElement as HTMLElement;
+    const avatarUrl = 'https://example.com/angela.png';
+    requests.expectOne('/api/users/me').flush({
+      id: '123', displayName: 'Ángela Núñez', username: 'angela', avatarUrl,
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const image = page.querySelector('app-avatar img')!;
+    expect(image.getAttribute('src')).toBe(avatarUrl);
+    image.dispatchEvent(new Event('error'));
+    fixture.detectChanges();
+    expect(page.querySelector('app-avatar')?.textContent?.trim()).toBe('ÁN');
+    requests.verify();
+  });
+
   it('announces a pending profile, displays the error and allows retry', async () => {
     TestBed.configureTestingModule({
       providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],

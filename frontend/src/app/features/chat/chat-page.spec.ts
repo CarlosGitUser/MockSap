@@ -177,6 +177,33 @@ describe('Chat routes', () => {
       .toBe('Ana');
   });
 
+  it.each([
+    {
+      item: {
+        ...conversation,
+        avatarUrl: 'https://example.com/conversation.png',
+        otherParticipant: { ...user, avatarUrl: 'https://example.com/ana.png' },
+      },
+      avatarUrl: 'https://example.com/ana.png',
+    },
+    {
+      item: { ...createdGroup, avatarUrl: 'https://example.com/equipo.png' },
+      avatarUrl: 'https://example.com/equipo.png',
+    },
+  ])('uses the $item.type avatar in both the list and the chat header', async ({ item, avatarUrl }) => {
+    await restoreSession();
+    const harness = await RouterTestingHarness.create('/chat');
+    requests.expectOne('/api/conversations').flush([item]);
+    const page = await render(harness);
+    const button = page.querySelector<HTMLButtonElement>('ul[aria-labelledby="conversations-title"] button')!;
+
+    expect(button.querySelector('app-avatar img')?.getAttribute('src')).toBe(avatarUrl);
+    button.click();
+    flushEmptyHistory(item.id);
+    await render(harness);
+    expect(page.querySelector('.conversation-header app-avatar img')?.getAttribute('src')).toBe(avatarUrl);
+  });
+
   it('selects listed conversations and keeps one entry when opening the same direct chat twice', async () => {
     await restoreSession();
     const harness = await RouterTestingHarness.create();
@@ -191,9 +218,14 @@ describe('Chat routes', () => {
 
     const lookup = await search(harness, ' an ');
     expect(page.textContent).toContain('Buscando usuarios');
-    lookup.flush([user]);
+    const avatarUrl = 'https://example.com/ana.png';
+    lookup.flush([{ ...user, avatarUrl }]);
     page = await render(harness);
     const result = page.querySelector<HTMLButtonElement>('ul[aria-label="Resultados de búsqueda"] button')!;
+    const image = result.querySelector('app-avatar img')!;
+    expect(image.getAttribute('src')).toBe(avatarUrl);
+    image.dispatchEvent(new Event('error'));
+    await render(harness);
     expect(result.querySelector('[aria-hidden="true"]')?.textContent).toBe('A');
     expect(result.textContent).toContain('@ana');
 

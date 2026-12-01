@@ -4,7 +4,7 @@ import { FormsModule, NgForm } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthService, User } from '../../core/auth/auth';
-import { avatarInitials } from '../../shared/avatar-initials';
+import { Avatar } from '../../shared/avatar';
 
 @Component({
   imports: [FormsModule],
@@ -186,7 +186,7 @@ export class SignInPage {
 }
 
 @Component({
-  imports: [RouterLink],
+  imports: [RouterLink, Avatar],
   host: { class: 'auth-page' },
   template: `
     <section class="auth-card mx-auto max-w-lg p-5 sm:p-8" aria-labelledby="account-title">
@@ -195,9 +195,9 @@ export class SignInPage {
         <a routerLink="/chat" class="button-secondary text-sm">Volver a chats</a>
       </header>
       @if (user(); as profile) {
-        @let name = profile.displayName.trim() || profile.username;
+        @let name = (profile.displayName || '').trim() || profile.username;
         <div class="flex items-center gap-3 rounded-2xl bg-accent-subtle p-4">
-          <span class="avatar avatar-accent h-12 basis-12 text-base" aria-hidden="true">{{ initials(name) }}</span>
+          <app-avatar class="avatar-accent h-12 basis-12 text-base" [label]="name" [url]="profile.avatarUrl" />
           <div class="min-w-0">
             <p class="m-0 wrap-break-word text-lg font-semibold">{{ name }}</p>
             <p class="m-0 wrap-break-word text-sm text-muted">{{ '@' + profile.username }}</p>
@@ -230,7 +230,6 @@ export class AccountPage {
   protected readonly error = signal('');
   protected readonly loading = signal(false);
   protected readonly signingOut = signal(false);
-  protected readonly initials = avatarInitials;
 
   constructor() {
     void this.load();

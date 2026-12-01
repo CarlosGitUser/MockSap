@@ -5,6 +5,7 @@ import { FormsModule } from '@angular/forms';
 import { finalize } from 'rxjs';
 import { AuthService, type User } from '../../core/auth/auth';
 import { ChatApi, type GroupDetails, type GroupMember } from '../../core/chat/chat-api';
+import { Avatar } from '../../shared/avatar';
 
 interface MembershipChange {
   action: 'add' | 'remove' | 'promote';
@@ -13,7 +14,7 @@ interface MembershipChange {
 
 @Component({
   selector: 'app-group-members',
-  imports: [FormsModule],
+  imports: [FormsModule, Avatar],
   template: `
     <section id="group-members-panel" aria-labelledby="group-members-title" tabindex="0"
       class="min-w-0 max-h-[min(48dvh,24rem)] overflow-y-auto overscroll-contain rounded-xl bg-canvas p-3
@@ -69,11 +70,13 @@ interface MembershipChange {
             @if (users.length) {
               <ul aria-label="Usuarios disponibles" class="mt-2 mb-0 grid list-none gap-1 p-0">
                 @for (user of users; track user.id) {
+                  @let name = (user.displayName || '').trim();
                   <li class="min-w-0">
-                    <button type="button" class="button-secondary flex w-full justify-between gap-2 text-left text-sm"
+                    <button type="button" class="button-secondary flex w-full items-center gap-2 text-left text-sm"
                       [disabled]="busy" (click)="addMember(user)">
-                      <span class="min-w-0">
-                        @if (user.displayName; as name) {
+                      <app-avatar class="h-7 basis-7" [label]="name || user.username" [url]="user.avatarUrl" />
+                      <span class="min-w-0 flex-1">
+                        @if (name) {
                           <span class="block truncate">{{ name }}</span>
                         }
                         <span class="block truncate text-xs text-muted">{{ '@' + user.username }}</span>
@@ -94,6 +97,7 @@ interface MembershipChange {
           @for (member of group.members; track member.userId) {
             @let displayName = member.displayName?.trim();
             <li class="flex min-w-0 flex-wrap items-center gap-2 rounded-lg bg-surface px-3 py-2">
+              <app-avatar class="h-7 basis-7" [label]="displayName || member.username" [url]="member.avatarUrl" />
               <div class="min-w-0 flex-1 basis-24 wrap-break-word">
                 <span class="block text-sm font-semibold">
                   {{ displayName || '@' + member.username }}

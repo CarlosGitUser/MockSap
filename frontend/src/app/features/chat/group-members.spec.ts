@@ -19,7 +19,9 @@ const group: GroupDetails = {
     { userId: 'user-2', username: 'carlos', displayName: null, avatarUrl: null, role: 'MEMBER', joinedAt },
   ],
 };
-const invitee = { id: 'user-3', username: 'carlota', displayName: 'Carlota' };
+const invitee = {
+  id: 'user-3', username: 'carlota', displayName: 'Carlota', avatarUrl: 'https://example.com/carlota.png',
+};
 const groupWithInvitee: GroupDetails = {
   ...group,
   members: [
@@ -130,6 +132,18 @@ describe('GroupMembers', () => {
     expect(panel.textContent).not.toContain('Salir del grupo');
   });
 
+  it('shows member avatars and falls back to the username initials when needed', () => {
+    const avatarUrl = 'https://example.com/ana.png';
+    flushDetails({
+      ...group,
+      members: [{ ...group.members[0], avatarUrl }, group.members[1]],
+    });
+
+    const [anaRow, carlosRow] = memberRows();
+    expect(anaRow.querySelector('app-avatar img')?.getAttribute('src')).toBe(avatarUrl);
+    expect(carlosRow.querySelector('app-avatar')?.textContent?.trim()).toBe('C');
+  });
+
   it('shows a load error and fetches members again when retried', () => {
     currentUserId.set('user-1');
     requests.expectOne({ method: 'GET', url: detailsUrl })
@@ -164,6 +178,7 @@ describe('GroupMembers', () => {
     const [button] = addButtons();
     expect(addButtons()).toHaveLength(1);
     expect(button.textContent).toContain('@carlota');
+    expect(button.querySelector('app-avatar img')?.getAttribute('src')).toBe(invitee.avatarUrl);
 
     button.click();
     button.click();

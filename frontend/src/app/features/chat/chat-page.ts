@@ -10,7 +10,7 @@ import { AuthService, type User } from '../../core/auth/auth';
 import { ChatApi } from '../../core/chat/chat-api';
 import type { Conversation, Message } from '../../core/chat/chat-api';
 import { ChatRealtimeService } from '../../core/chat/chat-realtime';
-import { avatarInitials } from '../../shared/avatar-initials';
+import { Avatar } from '../../shared/avatar';
 import { GroupCreate } from './group-create';
 import { GroupMembers } from './group-members';
 
@@ -65,7 +65,7 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
 
 @Component({
   selector: 'app-chat-page',
-  imports: [FormsModule, RouterLink, GroupCreate, GroupMembers],
+  imports: [FormsModule, RouterLink, Avatar, GroupCreate, GroupMembers],
   providers: [ChatRealtimeService],
   template: `
     <header class="mb-3 shrink-0 items-center justify-between gap-4 md:flex"
@@ -113,11 +113,11 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
             @if (results.length) {
               <ul class="mt-3 mb-0 grid list-none gap-1 p-0" aria-label="Resultados de búsqueda">
                 @for (user of results; track user.id) {
-                  @let name = user.displayName.trim() || user.username;
+                  @let name = (user.displayName || '').trim() || user.username;
                   <li class="min-w-0">
                     <button #resultButton type="button" [disabled]="!!opening()"
                       (click)="openDirect(user, resultButton)" class="sidebar-row search-result">
-                      <span class="avatar" aria-hidden="true">{{ initials(name) }}</span>
+                      <app-avatar [label]="name" [url]="user.avatarUrl" />
                       <span class="min-w-0 flex-1">
                         <span class="block truncate font-semibold">{{ name }}</span>
                         <span class="block truncate text-sm text-muted">
@@ -161,7 +161,7 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
                 <li class="min-w-0">
                   <button #chatButton type="button" (click)="selectConversation(conversation.id, chatButton)"
                     [attr.aria-pressed]="selectedId() === conversation.id" [disabled]="!!opening()" class="sidebar-row">
-                    <span class="avatar" aria-hidden="true">{{ initials(label) }}</span>
+                    <app-avatar [label]="label" [url]="conversationAvatarUrl(conversation)" />
                     <span class="min-w-0 truncate">{{ label }}</span>
                   </button>
                 </li>
@@ -177,7 +177,8 @@ const messageTimeFormat = new Intl.DateTimeFormat('es', {
           @let label = conversationLabel(conversation);
           <header class="conversation-header mb-2 flex shrink-0 flex-wrap items-center justify-between gap-3 pb-3">
             <div class="flex min-w-0 flex-auto items-center gap-3">
-              <span class="avatar avatar-accent conversation-avatar" aria-hidden="true">{{ initials(label) }}</span>
+              <app-avatar class="avatar-accent conversation-avatar"
+                [label]="label" [url]="conversationAvatarUrl(conversation)" />
               <div class="min-w-0">
                 <h2 #conversationHeading tabindex="-1"
                   class="m-0 wrap-break-word text-xl font-semibold">{{ label }}</h2>
@@ -450,7 +451,6 @@ export class ChatPage {
   protected readonly history = signal<Partial<Record<string, MessageHistoryState>>>({});
   protected readonly sendErrors = signal<Partial<Record<string, boolean>>>({});
   protected readonly sendingId = signal<string | null>(null);
-  protected readonly initials = avatarInitials;
 
   constructor() {
     effect(() => {
@@ -877,6 +877,10 @@ export class ChatPage {
     }
 
     return conversation.name || `Chat ${conversation.id}`;
+  }
+
+  protected conversationAvatarUrl(conversation: Conversation) {
+    return conversation.type === 'DIRECT' ? conversation.otherParticipant?.avatarUrl : conversation.avatarUrl;
   }
 
   protected messageKind(message: Message): MessageKind {

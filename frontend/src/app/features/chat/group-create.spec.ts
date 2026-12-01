@@ -119,6 +119,16 @@ describe('GroupCreate', () => {
     expect(searchResults()[0].textContent).toContain('@ana');
   });
 
+  it('shows invitee avatars and falls back to initials when the URL is missing', async () => {
+    const avatarUrl = 'https://example.com/ana.png';
+    (await search('an')).flush([{ ...ana, avatarUrl }, andres]);
+    await render();
+
+    const [anaResult, andresResult] = searchResults();
+    expect(anaResult.querySelector('app-avatar img')?.getAttribute('src')).toBe(avatarUrl);
+    expect(andresResult.querySelector('app-avatar')?.textContent?.trim()).toBe('A');
+  });
+
   it('searches on Enter and keeps selected invitees when the lookup fails', async () => {
     changeInput('#group-name', 'Equipo');
     (await search('ana')).flush([ana]);
