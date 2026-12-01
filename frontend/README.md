@@ -27,9 +27,19 @@ Use a regular window and a private window, or two separate browser profiles, so 
 1. In the regular window, open [the login page](http://localhost:4200/login). Click **Crear una cuenta**, fill in **Usuario**, **Nombre visible**, and **Contraseña**, then click **Registrarme**. After registration, the app signs you in and opens **Chats** at `/chat`.
 2. In the private window, repeat the registration with a different username. Keep both windows open.
 3. In the first window, enter the second account's username or its prefix under **Buscar usuarios** and click **Buscar**. Select the matching user to open a direct conversation. Selecting the same user again reuses that conversation.
-4. Type a message in **Mensaje** and click **Enviar**. The message should appear in the selected chat after the server confirms the send, and the field should clear. Reload the second window and open the conversation to see the message in its history.
-5. Reload `/chat` in the first window. The refresh cookie should restore the session so **Chats** loads again without asking for credentials. The conversation should still appear in the list.
-6. In the first window, open **Mi cuenta** and click **Cerrar sesión**. The app should redirect to `/login`. Open `/chat` again and confirm that it redirects back to `/login`. The second window should still have its own session.
+4. Type a message in **Mensaje** in the first window and click **Enviar**. The conversation should appear in the second window's list. Open it, send another message from the first window and verify that it appears live once in each window. The sender's field should clear.
+5. In the second window, open DevTools **Network** and select **Offline**. Wait for its `/api/ws` connection to close, then send another message from the first window. Return the second window to **No throttling** and keep the chat open. After a new `/api/ws` connection opens, verify that the missed message appears once and that the next message arrives live.
+6. Reload `/chat` in the first window. The refresh cookie should restore the session so **Chats** loads again without asking for credentials. The conversation should still appear in the list.
+7. In the first window, open **Mi cuenta** and click **Cerrar sesión**. The chat's WebSocket closes when you leave that page. Confirm that visiting `/chat` after signing out redirects to `/login` and that the second window still has its own session.
+
+See the [Chrome DevTools Network reference](https://developer.chrome.com/docs/devtools/network/reference/#offline) for the offline setting.
+
+If the active WebSocket stays open in **Offline**, use the development console in the second window to close it while keeping the chat mounted. Angular's development tools expose the page instance, and StompJS attempts to reconnect after `forceDisconnect()`.
+
+```js
+const chat = ng.getComponent(document.querySelector('app-chat-page'));
+chat.realtime.client.forceDisconnect();
+```
 
 ## Test groups with three accounts
 
@@ -44,10 +54,13 @@ Once Spring Boot and Angular are running as described above, use three separate 
 
 ## Automated checks
 
-Run these commands from `frontend`. The API check requires both servers to be running. It creates three unique test accounts, a direct conversation, a group, and two messages in the local database.
+Run these commands from `frontend`. Both `check` commands require Spring Boot, PostgreSQL and Angular to be running as described above. The API check creates three unique test accounts and exercises direct and group chats. The realtime check creates two unique test accounts and a direct chat in the local database.
 
 ```powershell
 npm.cmd run check:api
+npm.cmd run check:realtime
 npm.cmd test -- --watch=false
 npm.cmd run build
 ```
+
+`check:realtime` connects the recipient to `ws://localhost:4200/api/ws`, subscribes to `/user/queue/messages` and confirms delivery with a bounded series of test messages. It then sends a separate HTTP request from the sender and checks that the `201` response and the recipient's STOMP `MESSAGE` have the same `id`, `conversationId` and `content`. Success prints `Tiempo real OK` and the message ID. The test data remains in the local database.

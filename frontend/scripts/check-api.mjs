@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { Client } from '@stomp/stompjs';
 
 const api = 'http://localhost:4200/api';
+const realtime = process.argv.includes('--realtime');
 
 function expect(condition, operation, detail) {
   if (!condition) throw new Error(`${operation}: ${detail}`);
@@ -108,6 +111,88 @@ async function checkDirect(sender, recipient) {
   );
 
   console.log('Chat directo OK. Conversación reutilizada y mensaje confirmado (HTTP 201).');
+}
+
+async function checkRealtime(sender, recipient) {
+  const direct = await request('Crear chat directo', '/conversations/direct', 201, {
+    token: sender.token, body: { username: recipient.username },
+  });
+  expect(direct?.id && direct.type === 'DIRECT', 'Crear chat directo', 'conversación inesperada');
+
+  const broker = new URL(`${api}/ws`);
+  broker.protocol = 'ws:';
+  const inbox = new Map();
+  let subscriptionSent = false;
+  let failure;
+  const client = new Client({
+    brokerURL: broker.href,
+    connectHeaders: { Authorization: `Bearer ${recipient.token}` },
+    connectionTimeout: 5000,
+    reconnectDelay: 0,
+    onConnect: () => {
+      client.subscribe('/user/queue/messages', (frame) => {
+        try {
+          const message = JSON.parse(frame.body);
+          expect(typeof message?.id === 'string', 'Leer mensaje STOMP', 'el frame carece de un ID');
+          inbox.set(message.id, message);
+        } catch {
+          failure = 'El frame MESSAGE tiene un cuerpo inesperado.';
+        }
+      });
+      subscriptionSent = true;
+    },
+    onStompError: () => { failure ??= 'Spring rechazó la sesión STOMP.'; },
+    onWebSocketError: () => { failure ??= `Falló la conexión a ${broker.href}.`; },
+    onWebSocketClose: () => { failure ??= 'Se cerró el WebSocket antes de completar la prueba.'; },
+  });
+
+  async function waitFor(read, timeout) {
+    const deadline = Date.now() + timeout;
+    while (true) {
+      if (failure) throw new Error(failure);
+      const value = read();
+      if (value || Date.now() >= deadline) return value;
+      await delay(25);
+    }
+  }
+
+  function send(content) {
+    return request('Enviar mensaje', `/conversations/${encodeURIComponent(direct.id)}/messages`, 201, {
+      token: sender.token, body: { content },
+    });
+  }
+
+  try {
+    client.activate();
+    expect(await waitFor(() => subscriptionSent, 5000), 'Suscribirse por STOMP', 'no llegó CONNECTED');
+
+    // The simple broker lacks SUBSCRIBE receipts. A real delivery confirms registration.
+    let ready = false;
+    for (let attempt = 1; attempt <= 3 && !ready; attempt++) {
+      const probe = await send(`Sondeo de suscripción ${attempt}`);
+      expect(probe?.id, 'Enviar sondeo', 'el POST carece de un ID');
+      ready = await waitFor(() => inbox.has(probe.id), 1000);
+    }
+    expect(ready, 'Verificar suscripción', 'el destinatario no recibió los sondeos');
+
+    const content = `Mensaje en vivo de MockSap ${randomUUID()}`;
+    const confirmation = await send(content);
+    expect(
+      confirmation?.id && confirmation.conversationId === direct.id && confirmation.content === content
+        && confirmation.senderId === sender.id,
+      'Confirmar mensaje HTTP', 'el POST devolvió un mensaje inesperado',
+    );
+    const delivery = await waitFor(() => inbox.get(confirmation.id), 5000);
+    expect(delivery, 'Recibir mensaje STOMP', 'el destinatario no recibió el mensaje del POST');
+    expect(
+      delivery.id === confirmation.id && delivery.conversationId === confirmation.conversationId
+        && delivery.content === confirmation.content,
+      'Comparar HTTP con STOMP', 'el ID, la conversación o el contenido difieren',
+    );
+    console.log(`Tiempo real OK. HTTP 201 y STOMP MESSAGE coinciden en id, conversationId y content (${delivery.id}).`);
+  } finally {
+    await client.deactivate({ force: true });
+  }
 }
 
 function expectMember(members, account, role, operation) {
@@ -233,6 +318,10 @@ async function check() {
 
   const owner = await registerAndLogin('a');
   const initialMember = await registerAndLogin('b');
+  if (realtime) {
+    await checkRealtime(owner, initialMember);
+    return;
+  }
   const invitee = await registerAndLogin('c');
   await checkDirect(owner, initialMember);
   await checkGroup(owner, initialMember, invitee);
@@ -241,6 +330,6 @@ async function check() {
 try {
   await check();
 } catch (error) {
-  console.error(`Falló check:api. ${error.message}`);
+  console.error(`Falló ${realtime ? 'check:realtime' : 'check:api'}. ${error.message}`);
   process.exitCode = 1;
 }
