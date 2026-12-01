@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -45,6 +46,8 @@ class ConversationListingTests {
     void returnsTheOtherParticipantForEachViewerAndPreservesTheCreator() throws Exception {
         UserEntity creator = createUser("Carlos");
         UserEntity recipient = createUser("Ana");
+        creator.setAvatarUrl("https://example.com/carlos.png");
+        recipient.setAvatarUrl("https://example.com/ana.png");
         ConversationEntity conversation = createConversation(ConversationType.DIRECT, creator, recipient);
         UUID conversationId = conversation.getId();
         UUID creatorId = creator.getId();
@@ -72,7 +75,29 @@ class ConversationListingTests {
                 .andExpect(jsonPath("$[0].otherParticipant.id").value(recipientId.toString()))
                 .andExpect(jsonPath("$[0].otherParticipant.username").value(recipient.getUsername()))
                 .andExpect(jsonPath("$[0].otherParticipant.displayName").value("Ana"))
-                .andExpect(jsonPath("$[0].createdBy.id").value(creatorId.toString()));
+                .andExpect(jsonPath("$[0].otherParticipant.avatarUrl").value(recipient.getAvatarUrl()))
+                .andExpect(jsonPath("$[0].createdBy.id").value(creatorId.toString()))
+                .andExpect(jsonPath("$[0].createdBy.avatarUrl").value(creator.getAvatarUrl()));
+
+        mvc.perform(get("/api/conversations").contextPath("/api")
+                        .header(HttpHeaders.AUTHORIZATION, tokenFor(recipient)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].otherParticipant.id").value(creatorId.toString()))
+                .andExpect(jsonPath("$[0].otherParticipant.avatarUrl").value(creator.getAvatarUrl()));
+    }
+
+    @Test
+    void returnsNullAvatarForParticipantWithoutOne() throws Exception {
+        UserEntity viewer = createUser("Carlos");
+        UserEntity withoutAvatar = createUser("Luis");
+        createConversation(ConversationType.DIRECT, viewer, withoutAvatar);
+        entityManager.clear();
+
+        mvc.perform(get("/api/conversations").contextPath("/api")
+                        .header(HttpHeaders.AUTHORIZATION, tokenFor(viewer)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].otherParticipant.id").value(withoutAvatar.getId().toString()))
+                .andExpect(jsonPath("$[0].otherParticipant.avatarUrl").value(nullValue()));
     }
 
     @Test

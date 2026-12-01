@@ -1,8 +1,10 @@
 package com.learning.mocksap;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
@@ -173,6 +175,53 @@ class MocksapApplicationTests {
 				.andExpect(jsonPath("$.username").value("security_test"));
 		mvc.perform(get(CONTEXT_PATH + "/users/me").contextPath(CONTEXT_PATH))
 				.andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	@Transactional
+	void returnsSavedAvatarInCurrentProfileAndUserSearch() throws Exception {
+		UserEntity owner = new UserEntity();
+		owner.setUsername("avatar_owner");
+		owner.setDisplayName("Avatar owner");
+		owner.setPassword("test-password-hash");
+		userRepository.save(owner);
+
+		UserEntity viewer = new UserEntity();
+		viewer.setUsername("avatar_viewer");
+		viewer.setDisplayName("Avatar viewer");
+		viewer.setPassword("test-password-hash");
+		userRepository.save(viewer);
+
+		String avatarUrl = "https://example.com/avatar.png";
+		String ownerToken = "Bearer " + jwtService.generateAccessToken(owner.getId(), owner.getUsername());
+		String viewerToken = "Bearer " + jwtService.generateAccessToken(viewer.getId(), viewer.getUsername());
+
+		mvc.perform(patch(CONTEXT_PATH + "/users/{id}", owner.getId()).contextPath(CONTEXT_PATH)
+				.header(HttpHeaders.AUTHORIZATION, ownerToken)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"avatarUrl\":\"%s\"}".formatted(avatarUrl)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.avatarUrl").value(avatarUrl));
+		entityManager.flush();
+		entityManager.clear();
+
+		mvc.perform(get(CONTEXT_PATH + "/users/me").contextPath(CONTEXT_PATH)
+				.header(HttpHeaders.AUTHORIZATION, ownerToken))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(owner.getId().toString()))
+				.andExpect(jsonPath("$.avatarUrl").value(avatarUrl));
+
+		mvc.perform(get(CONTEXT_PATH + "/users").contextPath(CONTEXT_PATH)
+				.param("search", "avatar_ow")
+				.header(HttpHeaders.AUTHORIZATION, viewerToken))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].id").value(owner.getId().toString()))
+				.andExpect(jsonPath("$[0].avatarUrl").value(avatarUrl));
+
+		mvc.perform(get(CONTEXT_PATH + "/users/me").contextPath(CONTEXT_PATH)
+				.header(HttpHeaders.AUTHORIZATION, viewerToken))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.avatarUrl").value(nullValue()));
 	}
 
 	@Test

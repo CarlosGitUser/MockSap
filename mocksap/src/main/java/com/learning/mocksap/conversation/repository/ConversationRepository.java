@@ -43,10 +43,12 @@ public interface ConversationRepository extends JpaRepository<ConversationEntity
         creator.id,
         creator.username,
         creator.displayName,
+        creator.avatarUrl,
         c.createdAt,
         otherUser.id,
         otherUser.username,
-        otherUser.displayName
+        otherUser.displayName,
+        otherUser.avatarUrl
     )
     from ConversationEntity c
     join c.members membership

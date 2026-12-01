@@ -15,16 +15,18 @@ public record ConversationProjection(
         UUID createdById,
         String createdByUsername,
         String createdByDisplayName,
+        String createdByAvatarUrl,
         Instant createdAt,
         UUID otherParticipantId,
         String otherParticipantUsername,
-        String otherParticipantDisplayName
+        String otherParticipantDisplayName,
+        String otherParticipantAvatarUrl
 ) {
     public ConversationDto toDto() {
         UserDto creator = createdById == null ? null : new UserDto(
-                createdById, createdByUsername, createdByDisplayName);
+                createdById, createdByUsername, createdByDisplayName, createdByAvatarUrl);
         UserDto otherParticipant = otherParticipantId == null ? null : new UserDto(
-                otherParticipantId, otherParticipantUsername, otherParticipantDisplayName);
+                otherParticipantId, otherParticipantUsername, otherParticipantDisplayName, otherParticipantAvatarUrl);
 
         return new ConversationDto(
                 id,

@@ -34,6 +34,7 @@ import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -97,17 +98,20 @@ class AvatarPatchTests {
             Supplier<String> name, Supplier<String> avatarUrl) throws Exception {
         patchAvatar(mvc, path, "{\"%s\":\"  Actualizado  \"}".formatted(nameField))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$." + nameField).value("Actualizado"));
+                .andExpect(jsonPath("$." + nameField).value("Actualizado"))
+                .andExpect(jsonPath("$.avatarUrl").value(ORIGINAL_AVATAR));
         assertThat(name.get()).isEqualTo("Actualizado");
         assertThat(avatarUrl.get()).isEqualTo(ORIGINAL_AVATAR);
 
         patchAvatar(mvc, path, """
                 {"avatarUrl":null}
-                """).andExpect(status().isOk());
+                """).andExpect(status().isOk())
+                .andExpect(jsonPath("$.avatarUrl").value(nullValue()));
         assertThat(avatarUrl.get()).isNull();
 
         patchAvatar(mvc, path, "{\"avatarUrl\":\"  %s  \"}".formatted(NEW_AVATAR))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.avatarUrl").value(NEW_AVATAR));
         assertThat(avatarUrl.get()).isEqualTo(NEW_AVATAR);
         assertThat(name.get()).isEqualTo("Actualizado");
 
