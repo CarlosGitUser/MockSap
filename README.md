@@ -1,5 +1,7 @@
 # MockSap
 
+**Español** · [English](README.en.md)
+
 Mensajería en tiempo real con **Java 21, Spring Boot 4, Angular 21 y PostgreSQL 16**. Permite conversar en privado o en grupo, compartir archivos y retomar un chat después de perder la conexión.
 
 [Ejecutar en local](#ejecutar-en-local) · [Decisiones técnicas](#decisiones-técnicas) · [Pruebas](#pruebas) · [API](#api)
@@ -58,7 +60,7 @@ Abre [localhost:4200](http://localhost:4200). El servidor de Angular redirige la
 ### Recorrido de demostración
 
 1. Registra dos cuentas en perfiles de navegador separados. Una ventana normal y otra privada funcionan para esta prueba.
-2. Busca la segunda cuenta desde la primera y envía un mensaje. Observa el contador en la otra ventana antes de abrir la conversación.
+2. Busca la segunda cuenta desde la primera y envía un mensaje y un archivo. Observa el contador en la otra ventana antes de abrir la conversación.
 3. Abre el chat, descarga un adjunto y recarga la página. Comprueba que se conservan la sesión, el archivo y el estado de lectura.
 4. Cierra la última pestaña de chat de una cuenta. En la otra verás la hora de la última conexión.
 
