@@ -7,7 +7,7 @@ import com.learning.mocksap.common.helper.AvatarUrlPatch;
 import com.learning.mocksap.user.dto.UserDto;
 import com.learning.mocksap.user.dto.request.PatchUserRequest;
 import com.learning.mocksap.user.dto.request.RegisterUserRequest;
-import com.learning.mocksap.user.dto.request.SearchUserRequest;
+import org.springframework.data.domain.PageRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -19,10 +19,6 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
-/**
- * Casos de uso de consulta de usuarios y perfiles.
- * Aquí se coordinarán reglas, permisos y operaciones de persistencia.
- */
 @Service
 public class UserService {
     private final UserRepository userRepository;
@@ -55,11 +51,13 @@ public class UserService {
         return userRepository.findById(userId).map(UserDto::fromEntity);
     }
 
+    @Transactional(readOnly = true)
     public List<UserDto> searchByPrefix(String prefix, int limit){
         if(prefix == null || prefix.isBlank()){
             return List.of();
         }
-        List<UserEntity> users = userRepository.findByUsernameStartingWithIgnoreCase(prefix.trim());
+        List<UserEntity> users = userRepository.findByUsernameStartingWithIgnoreCaseOrderByUsernameAsc(
+                prefix.trim(), PageRequest.of(0, limit));
         return users.stream().map(UserDto::fromEntity).toList();
     }
 

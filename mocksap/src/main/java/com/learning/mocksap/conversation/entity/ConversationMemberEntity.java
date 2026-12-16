@@ -41,7 +41,7 @@ public class ConversationMemberEntity {
     @Column(name = "joined_at", nullable = false)
     private Instant joinedAt;
 
-    @Column(name = "last_read_message_id")
+    @Column(name = "last_read_message_id", updatable = false)
     private UUID lastReadMessage;
 
     public ConversationMemberEntity(

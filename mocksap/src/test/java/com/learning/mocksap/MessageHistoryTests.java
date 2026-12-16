@@ -11,6 +11,13 @@ import com.learning.mocksap.message.dto.response.MessageDto;
 import com.learning.mocksap.user.UserEntity;
 import jakarta.persistence.EntityManager;
 import java.time.Instant;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.event.RecordApplicationEvents;
+import org.springframework.test.context.event.ApplicationEvents;
+import com.learning.mocksap.message.dto.response.MessageCreated;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -33,11 +40,15 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(properties = "jwt.secret=" + MocksapApplicationTests.TEST_SECRET)
+@SpringBootTest(properties = {"jwt.secret=" + MocksapApplicationTests.TEST_SECRET, "attachment.path=target/test-attachments",
+        "spring.servlet.multipart.max-file-size=1KB"})
 @AutoConfigureMockMvc
 @Import(MocksapApplicationTests.PostgresConfiguration.class)
 @Transactional
+@RecordApplicationEvents
 class MessageHistoryTests {
+    @Autowired
+    private ApplicationEvents events;
 
     @Autowired
     private EntityManager entityManager;
@@ -91,7 +102,7 @@ class MessageHistoryTests {
         var history = messageService.getHistory(conversation.getId(), user.getId(), null, 30);
 
         assertThat(history.items()).containsExactly(
-                new MessageDto(id, null, null, "message-1", Instant.parse("2026-01-01T10:00:00Z")));
+                new MessageDto(id, null, null, "message-1", Instant.parse("2026-01-01T10:00:00Z"), MessageType.SYSTEM));
         assertThat(history.hasMore()).isFalse();
         assertThat(history.nextBefore()).isNull();
     }
@@ -218,6 +229,68 @@ class MessageHistoryTests {
                 """, String.class);
 
         assertThat(definition).contains("(conversation_id, created_at DESC, id DESC)");
+    }
+
+    @Test
+    void rejectsEmptyAndOversizedAttachments() throws Exception {
+        var member = createUser();
+        var conversation = createConversation(member);
+        String url = "/api/conversations/" + conversation.getId() + "/attachments";
+        mvc.perform(multipart(url).file("file", new byte[0]).contextPath("/api")
+                .header(HttpHeaders.AUTHORIZATION, tokenFor(member)))
+                .andExpect(status().isBadRequest());
+        mvc.perform(multipart(url).file("file", new byte[1025]).contextPath("/api")
+                .header(HttpHeaders.AUTHORIZATION, tokenFor(member)))
+                .andExpect(status().isPayloadTooLarge());
+        assertThat(messageService.getHistory(conversation.getId(), member.getId(), null, 1).items()).isEmpty();
+    }
+
+    @Test
+    void attachmentRoundTripAndAccessChecks() throws Exception {
+        var member = createUser();
+        var outsider = createUser();
+        var conversation = createConversation(member);
+        byte[] bytes = {0, 1, 2, -1};
+        var file = new MockMultipartFile("file", "carpeta/guía.html", "text/html", bytes);
+        String url = "/api/conversations/" + conversation.getId() + "/attachments";
+        mvc.perform(multipart(url).file(file).contextPath("/api")
+                .header(HttpHeaders.AUTHORIZATION, tokenFor(member)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.type").value("ATTACHMENT"))
+                .andExpect(jsonPath("$.content").value(""))
+                .andExpect(jsonPath("$.attachments[0].fileName").value("guía.html"))
+                .andExpect(jsonPath("$.attachments[0].storageKey").doesNotExist());
+        entityManager.flush();
+        entityManager.clear();
+        var item = messageService.getHistory(conversation.getId(), member.getId(), null, 1).items().getFirst();
+        assertThat(item.type()).isEqualTo(MessageType.ATTACHMENT);
+        var attachment = item.attachments().getFirst();
+        assertThat(attachment.sizeBytes().longValue()).isEqualTo(bytes.length);
+        assertThat(events.stream(MessageCreated.class).map(event -> event.message().attachments()))
+                .containsExactly(item.attachments());
+        String download = "/api/attachments/" + attachment.id();
+        mvc.perform(get(download).contextPath("/api").header(HttpHeaders.AUTHORIZATION, tokenFor(member)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment;")))
+                .andExpect(content().contentType(MediaType.APPLICATION_OCTET_STREAM))
+                .andExpect(content().bytes(bytes));
+        mvc.perform(get(download).contextPath("/api").header(HttpHeaders.AUTHORIZATION, tokenFor(outsider)))
+                .andExpect(status().isNotFound());
+        mvc.perform(multipart(url).file(file).contextPath("/api")
+                .header(HttpHeaders.AUTHORIZATION, tokenFor(outsider)))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void rejectsTextBeyondTheDatabaseColumnLimitBeforeSaving() throws Exception {
+        var member = createUser();
+        var conversation = createConversation(member);
+        mvc.perform(post("/api/conversations/{id}/messages", conversation.getId()).contextPath("/api")
+                        .header(HttpHeaders.AUTHORIZATION, tokenFor(member))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"" + "a".repeat(256) + "\"}"))
+                .andExpect(status().isBadRequest());
+        assertThat(messageService.getHistory(conversation.getId(), member.getId(), null, 1).items()).isEmpty();
     }
 
     private UserEntity createUser() {

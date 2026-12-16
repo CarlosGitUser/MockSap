@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -15,6 +16,19 @@ import java.util.UUID;
 public interface ConversationMemberRepository extends JpaRepository<ConversationMemberEntity, UUID> {
     Optional<ConversationMemberEntity> findByConversation_idAndMember_Id(
             UUID conversationId, UUID userId);
+
+    interface Peer {
+        UUID getUserId();
+        Instant getLastSeenAt();
+    }
+
+    @Query("""
+        select distinct peer.member.id as userId, peer.member.lastSeenAt as lastSeenAt
+        from ConversationMemberEntity me
+        join me.conversation.members peer
+        where me.member.id = :userId and peer.member.id <> :userId
+        """)
+    List<Peer> findPeers(@Param("userId") UUID userId);
 
     boolean existsByConversation_IdAndMember_Id(UUID conversationId, UUID userId);
 

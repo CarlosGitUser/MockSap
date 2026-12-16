@@ -7,18 +7,25 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.transaction.annotation.Transactional;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/**
- * Base para la persistencia y consulta de usuarios.
- * Se completará con Spring Data JPA al definir la entidad y configurar PostgreSQL.
- * Esta interfaz vacía todavía no registra un bean ni realiza operaciones de persistencia.
- */
 @Repository
 public interface UserRepository extends JpaRepository<UserEntity, UUID> {
+    @Transactional
+    @Modifying
+    @Query("""
+        update UserEntity u set u.lastSeenAt = :time
+        where u.id = :id and (u.lastSeenAt is null or u.lastSeenAt < :time)
+        """)
+    void recordLastSeen(@Param("id") UUID id, @Param("time") Instant time);
+
     boolean existsByUsernameIgnoreCase(String username);
     Optional<UserEntity> findByUsername(String username);
 
@@ -26,6 +33,6 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
     @Query("select u from UserEntity u where u.id = :id")
     Optional<UserEntity> findByIdForUpdate(@Param("id") UUID id);
 
-    List<UserEntity> findByUsernameStartingWithIgnoreCase(String prefix);
+    List<UserEntity> findByUsernameStartingWithIgnoreCaseOrderByUsernameAsc(String prefix, Pageable page);
     List<UserEntity> findAllByUsernameIn(Collection<String> usernames);
 }

@@ -19,6 +19,7 @@ import java.util.UUID;
 public class JwtStompInterceptor implements ChannelInterceptor {
 
     private static final String MESSAGE_DESTINATION = "/user/queue/messages";
+    private static final String PRESENCE_DESTINATION = "/user/queue/presence";
 
     private final JwtService jwtService;
 
@@ -62,7 +63,8 @@ public class JwtStompInterceptor implements ChannelInterceptor {
         if (!(accessor.getUser() instanceof Authentication authentication)
                 || !authentication.isAuthenticated()
                 || !(authentication.getPrincipal() instanceof UUID)
-                || !MESSAGE_DESTINATION.equals(accessor.getDestination())) {
+                || !(MESSAGE_DESTINATION.equals(accessor.getDestination())
+                    || PRESENCE_DESTINATION.equals(accessor.getDestination()))) {
             throw new AccessDeniedException("Suscripción STOMP no permitida");
         }
     }

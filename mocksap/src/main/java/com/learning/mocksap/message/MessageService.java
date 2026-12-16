@@ -1,5 +1,7 @@
 package com.learning.mocksap.message;
 
+import com.learning.mocksap.attachment.AttachmentRepository;
+import com.learning.mocksap.attachment.dto.response.AttachmentResponse;
 import com.learning.mocksap.common.exceptions.ResourceNotFoundException;
 import com.learning.mocksap.common.helper.ConversationAccessService;
 import com.learning.mocksap.conversation.entity.ConversationEntity;
@@ -9,6 +11,10 @@ import com.learning.mocksap.message.dto.response.MessageCreated;
 import com.learning.mocksap.message.dto.response.MessageDto;
 import com.learning.mocksap.message.dto.response.MessageHistoryResponse;
 import com.learning.mocksap.message.dto.response.MessageResponse;
+import java.util.List;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -16,25 +22,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
-import java.util.UUID;
-
-/**
- * Casos de uso de envío, historial y lectura de mensajes.
- * Aquí se coordinarán reglas, permisos y operaciones de persistencia.
- */
 @Service
+@RequiredArgsConstructor
 public class MessageService {
 
     private final ConversationAccessService conversationAccessService;
     private final MessageRepository messageRepository;
     private final ApplicationEventPublisher eventPublisher;
-
-    public MessageService(ConversationAccessService conversationAccessService, MessageRepository messageRepository, ApplicationEventPublisher eventPublisher) {
-        this.conversationAccessService = conversationAccessService;
-        this.messageRepository = messageRepository;
-        this.eventPublisher = eventPublisher;
-    }
+    private final AttachmentRepository attachmentRepository;
 
     @Transactional
     public MessageResponse sendMessage(UUID conversationId, UUID actorId, SendMessageRequest request) {
@@ -54,6 +49,22 @@ public class MessageService {
         MessageResponse response = MessageResponse.fromEntity(saved);
 
         eventPublisher.publishEvent(new MessageCreated(response));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public MessageEntity createMessageAttachment(UUID conversationId, UUID actorId, String content) {
+        var membership = conversationAccessService.requireMembership(conversationId, actorId);
+        return messageRepository.save(new MessageEntity(
+                membership.getConversation(), membership.getMember(), MessageType.ATTACHMENT, content));
+    }
+
+    @Transactional
+    public void markRead(UUID conversationId, UUID actorId, UUID messageId) {
+        var member = conversationAccessService.requireMembership(conversationId, actorId);
+        if (!messageRepository.existsByIdAndConversation_Id(messageId, conversationId)) {
+            throw new ResourceNotFoundException("Mensaje no encontrado");
+        }
+        messageRepository.advanceReadMarker(member.getId(), messageId);
     }
 
     @Transactional(readOnly = true)
@@ -86,6 +97,15 @@ public class MessageService {
                 .limit(limit)
                 .toList();
 
+        List<UUID> ids = items.stream().filter(item -> item.type() == MessageType.ATTACHMENT)
+                .map(MessageDto::messageId).toList();
+        if (!ids.isEmpty()) {
+            var files = attachmentRepository.findByMessage_IdInOrderByCreatedAtAsc(ids).stream()
+                    .collect(Collectors.groupingBy(file -> file.getMessage().getId(),
+                            Collectors.mapping(AttachmentResponse::fromEntity, Collectors.toList())));
+            items = items.stream().map(item -> item.withAttachments(
+                    files.getOrDefault(item.messageId(), List.of()))).toList();
+        }
         UUID nextBefore = hasMore ?
                 items.getLast().messageId()
                 : null;

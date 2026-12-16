@@ -4,6 +4,7 @@ import com.learning.mocksap.message.dto.response.MessageDto;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
@@ -11,11 +12,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/**
- * Base para la persistencia y consulta de mensajes.
- * Se completará con Spring Data JPA al definir la entidad y configurar PostgreSQL.
- * Esta interfaz vacía todavía no registra un bean ni realiza operaciones de persistencia.
- */
 public interface MessageRepository extends JpaRepository<MessageEntity, UUID> {
     @Query("""
     select new com.learning.mocksap.message.dto.response.MessageDto(
@@ -23,7 +19,8 @@ public interface MessageRepository extends JpaRepository<MessageEntity, UUID> {
         s.id,
         s.username,
         m.content,
-        m.createdAt
+        m.createdAt,
+        m.type
     )
     from MessageEntity m
     left join m.sender s
@@ -50,7 +47,8 @@ public interface MessageRepository extends JpaRepository<MessageEntity, UUID> {
         s.id,
         s.username,
         m.content,
-        m.createdAt
+        m.createdAt,
+        m.type
     )
     from MessageEntity m
     left join m.sender s
@@ -61,6 +59,20 @@ public interface MessageRepository extends JpaRepository<MessageEntity, UUID> {
             @Param("conversationId") UUID conversationId,
             Pageable pageable
     );
+
+    // Compare inside the UPDATE so concurrent requests cannot regress the marker.
+    @Modifying(flushAutomatically = true)
+    @Query(nativeQuery = true, value = """
+        update conversation_member me set last_read_message_id = target.id
+        from message_entity target
+        where me.id = :membershipId and target.id = :messageId and target.conversation_id = me.conversation_id
+          and (me.last_read_message_id is null or (target.created_at, target.id) >
+              (select previous.created_at, previous.id from message_entity previous
+               where previous.id = me.last_read_message_id))
+        """)
+    void advanceReadMarker(@Param("membershipId") UUID membershipId, @Param("messageId") UUID messageId);
+
+    boolean existsByIdAndConversation_Id(UUID id, UUID conversationId);
 
     Optional<MessageEntity> findByIdAndConversation_Id(
             UUID id,

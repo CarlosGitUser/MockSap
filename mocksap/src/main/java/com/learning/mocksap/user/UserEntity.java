@@ -34,6 +34,10 @@ public class UserEntity {
     @Column(name = "avatar_url")
     String avatarUrl;
 
+    @Column(name = "last_seen_at", updatable = false)
+    @Setter(AccessLevel.NONE)
+    private Instant lastSeenAt;
+
     @Column(name = "created_at", updatable = false)
     @Setter(AccessLevel.NONE)
     @CreationTimestamp

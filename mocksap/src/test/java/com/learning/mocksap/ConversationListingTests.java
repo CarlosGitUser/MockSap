@@ -9,7 +9,10 @@ import com.learning.mocksap.conversation.entity.ConversationEntity;
 import com.learning.mocksap.conversation.type.ConversationRole;
 import com.learning.mocksap.conversation.type.ConversationType;
 import com.learning.mocksap.user.UserEntity;
+import com.learning.mocksap.message.MessageEntity;
+import com.learning.mocksap.message.MessageType;
 import jakarta.persistence.EntityManager;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -176,6 +179,93 @@ class ConversationListingTests {
         assertThat(result).hasSize(1);
         assertThat(result.getFirst().id()).isEqualTo(conversation.getId());
         assertThat(result.getFirst().otherParticipant()).isNull();
+    }
+
+    @Test
+    void countsOnlyIncomingMessagesPerMemberAndNeverMovesTheCursorBackwards() throws Exception {
+        var ana = createUser("Ana");
+        var bob = createUser("Bob");
+        var third = createUser("Carlos");
+        var group = createConversation(ConversationType.GROUP, ana, bob, third);
+        var direct = createConversation(ConversationType.DIRECT, ana, bob);
+        var first = new MessageEntity(group, bob, MessageType.TEXT, "Uno");
+        var second = new MessageEntity(group, third, MessageType.TEXT, "Dos");
+        var own = new MessageEntity(group, ana, MessageType.TEXT, "Tres");
+        var system = new MessageEntity(group, null, MessageType.SYSTEM, "Aviso");
+        entityManager.persist(first);
+        entityManager.persist(second);
+        entityManager.persist(own);
+        entityManager.persist(system);
+        entityManager.flush();
+        entityManager.createNativeQuery("update message_entity set created_at = now() + interval '1 day' where conversation_id = ?1")
+                .setParameter(1, group.getId()).executeUpdate();
+        var ordered = java.util.stream.Stream.of(first, second, own, system)
+                .sorted(java.util.Comparator.comparing(m -> m.getId().toString())).toList();
+        var list = conversationService.getConversations(ana.getId());
+        assertThat(list.getFirst().id()).isEqualTo(group.getId());
+        assertThat(list.getFirst().lastMessage().id()).isEqualTo(ordered.getLast().getId());
+        assertThat(list.getFirst().unreadCount()).isEqualTo(2);
+        assertThat(list.getLast().lastMessage()).isNull();
+        assertThat(list.getLast().unreadCount()).isZero();
+        for (var target : java.util.List.of(ordered.getLast(), ordered.getFirst(), ordered.getLast())) {
+            markRead(ana, group, target).andExpect(status().isNoContent());
+        }
+        assertThat(conversationService.getConversations(ana.getId()).getFirst().unreadCount()).isZero();
+        assertThat(conversationService.getConversations(bob.getId()).getFirst().unreadCount()).isEqualTo(2);
+        markRead(ana, direct, first).andExpect(status().isNotFound());
+        markRead(third, direct, first).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void directPreviewAndPartialReadSurviveReopening() throws Exception {
+        var sender = createUser("Carlos");
+        var recipient = createUser("Ana");
+        var request = new CreateDirectConversationRequest(sender.getUsername());
+        var chatId = conversationService.getOrCreateDirect(recipient.getId(), request).conversation().id();
+        var chat = entityManager.find(ConversationEntity.class, chatId);
+        var first = new MessageEntity(chat, sender, MessageType.TEXT, "Primero");
+        var next = new MessageEntity(chat, sender, MessageType.ATTACHMENT, "");
+        entityManager.persist(first);
+        entityManager.persist(next);
+        entityManager.persist(new com.learning.mocksap.attachment.AttachmentEntity(next, "prueba.pdf",
+                "application/pdf", java.math.BigInteger.TEN, UUID.randomUUID().toString()));
+        entityManager.flush();
+        entityManager.createNativeQuery("update message_entity set created_at = created_at + interval '1 second' where id = ?1")
+                .setParameter(1, next.getId()).executeUpdate();
+        markRead(recipient, chat, first).andExpect(status().isNoContent());
+        var reopened = conversationService.getOrCreateDirect(recipient.getId(), request).conversation();
+        assertThat(reopened.unreadCount()).isOne();
+        assertThat(reopened.lastMessage().fileName()).isEqualTo("prueba.pdf");
+        assertThat(reopened.lastMessage().senderUsername()).isEqualTo(sender.getUsername());
+        assertThat(reopened.lastMessage().type()).isEqualTo(MessageType.ATTACHMENT);
+        assertThat(conversationService.getConversations(sender.getId()).getFirst().unreadCount()).isZero();
+        markRead(recipient, chat, next).andExpect(status().isNoContent());
+        assertThat(conversationService.getConversations(recipient.getId()).getFirst().unreadCount()).isZero();
+    }
+
+    private org.springframework.test.web.servlet.ResultActions markRead(
+            UserEntity member, ConversationEntity conversation, MessageEntity message) throws Exception {
+        return mvc.perform(post("/api/conversations/{id}/read", conversation.getId())
+                .contextPath("/api").header(HttpHeaders.AUTHORIZATION, tokenFor(member))
+                .contentType("application/json")
+                .content("{\"lastReadMessageId\":\"" + message.getId() + "\"}"));
+    }
+
+    @Test
+    void boundsUserSearchAndOrdersMatchesByUsername() throws Exception {
+        var viewer = createUser("Viewer");
+        String prefix = "scope-" + UUID.randomUUID();
+        createUser("B").setUsername(prefix + "b");
+        createUser("A").setUsername(prefix + "a");
+        entityManager.flush();
+        mvc.perform(get("/api/users").contextPath("/api").header(HttpHeaders.AUTHORIZATION, tokenFor(viewer))
+                        .param("search", prefix).param("limit", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].username").value(prefix + "a"));
+        mvc.perform(get("/api/users").contextPath("/api").header(HttpHeaders.AUTHORIZATION, tokenFor(viewer))
+                        .param("search", prefix).param("limit", "101"))
+                .andExpect(status().isBadRequest());
     }
 
     private UserEntity createUser(String displayName) {

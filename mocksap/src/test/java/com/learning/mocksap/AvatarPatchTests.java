@@ -89,8 +89,7 @@ class AvatarPatchTests {
         MessageService messages = mock(MessageService.class);
         ConversationService service = new ConversationService(mock(UserRepository.class), conversations,
                 new ConversationAccessService(members), members, messages);
-
-        verifyAvatarPatch(mockMvc(new ConversationController(service, messages)),
+        verifyAvatarPatch(mockMvc(new ConversationController(service)),
                 "/api/conversations/" + groupId, "name", group::getName, group::getAvatarUrl);
     }
 

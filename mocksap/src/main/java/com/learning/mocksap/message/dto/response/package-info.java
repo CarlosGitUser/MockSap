@@ -1,6 +1,2 @@
-/**
- * DTO de salida para mensajes con identificadores y fechas asignados por el servidor.
- * Exponer únicamente los campos que necesita el cliente, separados de las entidades persistentes.
- * Un mismo DTO de respuesta puede servir para varias operaciones si sus campos coinciden.
- */
+/** Mensajes del historial y eventos entregados a las colas privadas. */
 package com.learning.mocksap.message.dto.response;

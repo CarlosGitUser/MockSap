@@ -70,6 +70,8 @@ class WebSocketSecurityTests {
 
     @ParameterizedTest
     @ValueSource(strings = {
+            "SUBSCRIBE\nid:peer\ndestination:/queue/presence\n\n",
+            "SEND\ndestination:/user/queue/presence\n\n{}",
             "SUBSCRIBE\nid:chat\ndestination:/queue/messages\n\n",
             "SUBSCRIBE\nid:chat\ndestination:/user/queue/*\n\n",
             "SEND\ndestination:/user/queue/messages\n\nHola"

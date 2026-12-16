@@ -1,5 +1,2 @@
-/**
- * Configuración técnica de Spring.
- * Añadir aquí SecurityConfig, CorsConfig y WebSocketConfig conforme se implementen.
- */
+/** Configuración de Spring Security, CORS y del broker STOMP. */
 package com.learning.mocksap.config;

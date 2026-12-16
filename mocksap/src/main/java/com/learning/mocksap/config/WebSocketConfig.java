@@ -10,6 +10,9 @@ import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
 
 import java.util.List;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.scheduling.TaskScheduler;
 
 @Configuration
 @EnableWebSocketMessageBroker
@@ -17,9 +20,12 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     private final List<String> allowedOrigins;
     private final JwtStompInterceptor jwtStompInterceptor;
+    private final TaskScheduler scheduler;
 
     public WebSocketConfig(@Value("${auth.cors.allowed-origins}") List<String> allowedOrigins,
-                           JwtStompInterceptor jwtStompInterceptor) {
+                           JwtStompInterceptor jwtStompInterceptor,
+                           @Lazy @Qualifier("messageBrokerTaskScheduler") TaskScheduler scheduler) {
+        this.scheduler = scheduler;
         this.allowedOrigins = allowedOrigins;
         this.jwtStompInterceptor = jwtStompInterceptor;
     }
@@ -32,7 +38,12 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
-        registry.enableSimpleBroker("/queue");
+        // Update Spring's session registry before notifying presence listeners.
+        registry.setUserRegistryOrder(-1);
+        registry.setPreservePublishOrder(true);
+        registry.enableSimpleBroker("/queue")
+                .setTaskScheduler(scheduler)
+                .setHeartbeatValue(new long[]{10_000, 10_000});
         registry.setUserDestinationPrefix("/user");
     }
 

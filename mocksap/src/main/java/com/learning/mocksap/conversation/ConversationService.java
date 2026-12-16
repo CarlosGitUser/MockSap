@@ -30,10 +30,6 @@ import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-/**
- * Casos de uso de conversaciones directas, grupos y membresías.
- * Aquí se coordinarán reglas, permisos y operaciones de persistencia.
- */
 @Service
 public class ConversationService {
     private final UserRepository userRepository;
@@ -66,7 +62,7 @@ public class ConversationService {
         Optional<ConversationEntity> conversation = conversationRepository.findByDirectKey(directKey);
 
         if(conversation.isPresent()){
-            return new DirectConversationResult(ConversationDto.fromEntity(conversation.get(), userB), State.OBTAINED);
+            return new DirectConversationResult(summary(actorId, conversation.get().getId()), State.OBTAINED);
         }
 
         ConversationEntity newConversation = new ConversationEntity();
@@ -78,15 +74,20 @@ public class ConversationService {
         newConversation.addMember(userB, ConversationRole.MEMBER);
         ConversationEntity theConversation = conversationRepository.save(newConversation);
 
-        return new DirectConversationResult(ConversationDto.fromEntity(theConversation, userB), State.CREATED);
+        return new DirectConversationResult(summary(actorId, theConversation.getId()), State.CREATED);
     }
 
     @Transactional(readOnly = true)
     public List<ConversationDto> getConversations(UUID userId) {
         UserEntity user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("404", "Usuario no encontrado"));
-        List<ConversationProjection> conversations = conversationRepository.findAllByMemberId(user.getId());
+        List<ConversationProjection> conversations = conversationRepository.summaries(user.getId(), null);
         return conversations.stream().map(ConversationProjection::toDto).toList();
+    }
+
+    private ConversationDto summary(UUID userId, UUID conversationId) {
+        return conversationRepository.summaries(userId, conversationId).stream().findFirst()
+                .orElseThrow(() -> new ResourceNotFoundException("Conversación no encontrada")).toDto();
     }
 
     public GroupDetailsDto getConversationDetails(UUID id, UUID userId) {

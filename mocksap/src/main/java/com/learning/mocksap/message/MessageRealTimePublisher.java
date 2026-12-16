@@ -23,16 +23,14 @@ public class MessageRealTimePublisher {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
-    public void publish(MessageCreated event){
+    public void publish(MessageCreated event) {
         MessageResponse message = event.message();
         List<ConversationMemberEntity> members = memberRepository.findByConversationIdWithUsers(
                 message.conversationId()
         );
 
-        for(ConversationMemberEntity membership : members){
+        for(ConversationMemberEntity membership : members) {
             String recipientId = membership.getMember().getId().toString();
-
-
             messagingTemplate.convertAndSendToUser(
                     recipientId,
                     "/queue/messages",

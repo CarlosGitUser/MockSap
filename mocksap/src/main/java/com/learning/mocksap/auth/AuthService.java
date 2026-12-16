@@ -17,10 +17,6 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
-/**
- * Casos de uso de inicio de sesión, renovación y cierre de sesión.
- * Aquí se coordinarán reglas, permisos y operaciones de persistencia.
- */
 @Service
 public class AuthService {
     private final UserRepository userRepository;
