@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '@stomp/stompjs';
 
-const api = 'http://localhost:4200/api';
+// An isolated Spring Boot test server can supply its random port.
+const port = Number(process.env.MOCKSAP_PORT ?? 4200);
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Puerto local inválido');
+const api = `http://localhost:${port}/api`;
 const realtime = process.argv.includes('--realtime');
 
 function expect(condition, operation, detail) {
@@ -15,16 +18,17 @@ async function request(
   expectedStatus,
   { body, token, method = body === undefined ? 'GET' : 'POST' } = {},
 ) {
+  const multipart = body instanceof FormData;
   let response;
   try {
     response = await fetch(`${api}${path}`, {
       method,
       headers: {
         Accept: 'application/json',
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(body === undefined || multipart ? {} : { 'Content-Type': 'application/json' }),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: multipart ? body : JSON.stringify(body),
       redirect: 'error',
       signal: AbortSignal.timeout(10_000),
     });
@@ -113,6 +117,41 @@ async function checkDirect(sender, recipient) {
   console.log('Chat directo OK. Conversación reutilizada y mensaje confirmado (HTTP 201).');
 }
 
+async function checkAttachment(id, sender, recipient) {
+  const body = new FormData();
+  const bytes = new Uint8Array([0, 1, 2, 127, 128, 255]);
+  body.append('file', new Blob([bytes]), 'prueba.bin');
+  body.append('content', 'Archivo de prueba');
+  const message = await request('Subir adjunto', `/conversations/${id}/attachments`, 201,
+    { token: sender.token, body });
+  const file = message.attachments?.[0];
+  expect(message.type === 'ATTACHMENT' && file?.id && file.sizeBytes === bytes.length,
+    'Subir adjunto', 'faltan metadatos');
+  const download = await fetch(`${api}/attachments/${file.id}`, {
+    headers: { Authorization: `Bearer ${recipient.token}` },
+    signal: AbortSignal.timeout(10000), redirect: 'error',
+  });
+  expect(download.ok && download.headers.get('content-disposition')?.startsWith('attachment'),
+    'Descargar adjunto', 'respuesta de descarga inesperada');
+  const saved = new Uint8Array(await download.arrayBuffer());
+  expect(saved.length === bytes.length && saved.every((byte, index) => byte === bytes[index]),
+    'Descargar adjunto', 'los bytes recibidos difieren');
+
+  const token = recipient.token;
+  async function summary() {
+    const list = await request('Consultar resumen', '/conversations', 200, { token });
+    return list.find(chat => chat.id === id);
+  }
+  const before = await summary();
+  expect(before?.lastMessage?.id === message.id && before.unreadCount > 0,
+    'Consultar resumen', 'el adjunto no figura como pendiente');
+  await request('Marcar lectura', `/conversations/${id}/read`, 204,
+    { token, body: { lastReadMessageId: message.id } });
+  expect((await summary()).unreadCount === 0, 'Marcar lectura', 'quedan mensajes sin leer');
+  console.log('Adjunto OK. Bytes, vista previa y marcador de lectura verificados.');
+  return message;
+}
+
 async function checkRealtime(sender, recipient) {
   const direct = await request('Crear chat directo', '/conversations/direct', 201, {
     token: sender.token, body: { username: recipient.username },
@@ -189,6 +228,10 @@ async function checkRealtime(sender, recipient) {
         && delivery.content === confirmation.content,
       'Comparar HTTP con STOMP', 'el ID, la conversación o el contenido difieren',
     );
+    const attachment = await checkAttachment(direct.id, sender, recipient);
+    const pushed = await waitFor(() => inbox.get(attachment.id), 5000);
+    expect(pushed?.attachments?.[0]?.id === attachment.attachments[0].id,
+      'Recibir adjunto STOMP', 'el adjunto no coincide con la subida');
     console.log(`Tiempo real OK. HTTP 201 y STOMP MESSAGE coinciden en id, conversationId y content (${delivery.id}).`);
   } finally {
     await client.deactivate({ force: true });
@@ -275,6 +318,7 @@ async function checkGroup(owner, initialMember, invitee) {
     'el mensaje enviado no aparece en el historial',
   );
 
+  const attachment = await checkAttachment(group.groupId, owner, initialMember);
   const leaveRequest = { token, method: 'DELETE' };
   await request('Impedir la salida del último administrador', ownerMemberPath, 409, leaveRequest);
   const promote = 'Promover a la tercera cuenta';
@@ -295,6 +339,7 @@ async function checkGroup(owner, initialMember, invitee) {
   const removedSession = { token: initialMember.token };
   await request('Denegar el detalle a la cuenta expulsada', groupPath, 404, removedSession);
   await request('Denegar el historial a la cuenta expulsada', historyPath, 404, removedSession);
+  await request('Denegar descarga tras expulsión', `/attachments/${attachment.attachments[0].id}`, 404, removedSession);
   await expectGroupInList(initialMember, group.groupId, false);
 
   const leave = 'Salir del grupo después de promover a otro administrador';

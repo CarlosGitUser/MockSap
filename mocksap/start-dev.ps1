@@ -7,7 +7,7 @@ $previousJavaHome = $env:JAVA_HOME
 Push-Location $PSScriptRoot
 try {
     if (-not (Test-Path -LiteralPath '.env')) {
-        throw 'Falta .env. Copia .env.example y configura JWT_SECRET antes de iniciar.'
+        throw 'Falta .env. Ejecuta node setup.mjs desde la raiz del repositorio.'
     }
 
     $candidates = @($JavaHome)

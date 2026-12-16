@@ -1,0 +1,39 @@
+name: MockSap CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: mocksap/pom.xml
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Check local configuration
+        run: |
+          node setup.mjs
+          docker compose -f mocksap/docker-compose.yaml --env-file mocksap/.env config --quiet
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Test and build Angular
+        working-directory: frontend
+        run: |
+          npm test -- --watch=false
+          npm run build
+      - name: Test Spring Boot, PostgreSQL and the HTTP/STOMP client
+        working-directory: mocksap
+        run: ./mvnw -B -ntp -Dsmoke=true test
