@@ -2,7 +2,7 @@
 
 ## Run locally on Windows
 
-Install Node.js 24 and JDK 21, then start Docker Desktop. For a fresh checkout, create `mocksap/.env` from `mocksap/.env.example` and set `JWT_SECRET` to a Base64-encoded random 64-byte value. See the [backend development guide](../mocksap/DESARROLLO.md) for configuration details.
+Install Node.js 24 and JDK 21, then start Docker Desktop. Run `node setup.mjs` at the repository root to generate the local database password and JWT secret. Existing configuration is preserved. See the [project README](../README.md) for the Linux and macOS commands.
 
 From the repository root, start Spring Boot and PostgreSQL in PowerShell.
 
@@ -52,6 +52,23 @@ Once Spring Boot and Angular are running as described above, use three separate 
 5. With A, select **Hacer administrador** for C, then **Expulsar** for B and confirm. Reload /chat as B and verify that the group is absent from the list.
 6. Select **Salir del grupo** as A and verify that the group disappears from A's list. Reopen **Integrantes** as C and confirm that C remains the only administrator.
 
+## Online presence
+
+A user appears online while at least one authenticated chat tab has a live STOMP session.
+Opening the account screen closes that tab's chat connection. A green dot marks online
+peers in the chat list and group roster. The direct chat header shows the last recorded
+disconnect in the viewer's local time. If the connection drops, the UI hides stale status
+until it reconnects. A server crash can leave the previous disconnect time in place.
+
+The client subscribes to `/user/queue/presence` and loads `GET /api/presence` after each connection.
+Both paths only expose peers sharing a direct chat or group with the viewer. The server
+uses Spring's session registry and in-memory broker on one backend instance. Running
+multiple instances would require shared presence state and cross-instance event delivery.
+
+To try it locally, open a direct chat in two browser profiles. Open a second chat tab
+for one user, then close it. The other profile should still see **En línea** until the final
+chat tab closes. Open **Integrantes** to check the same indicator in a shared group.
+
 ## Automated checks
 
 Run these commands from `frontend`. Both `check` commands require Spring Boot, PostgreSQL and Angular to be running as described above. The API check creates three unique test accounts and exercises direct and group chats. The realtime check creates two unique test accounts and a direct chat in the local database.
@@ -63,4 +80,4 @@ npm.cmd test -- --watch=false
 npm.cmd run build
 ```
 
-`check:realtime` connects the recipient to `ws://localhost:4200/api/ws`, subscribes to `/user/queue/messages` and confirms delivery with a bounded series of test messages. It then sends a separate HTTP request from the sender and checks that the `201` response and the recipient's STOMP `MESSAGE` have the same `id`, `conversationId` and `content`. Success prints `Tiempo real OK` and the message ID. The test data remains in the local database.
+`check:realtime` connects the recipient to `ws://localhost:4200/api/ws`, subscribes to `/user/queue/messages` and confirms delivery with a bounded series of test messages. It then sends a separate HTTP request from the sender and checks that the `201` response and the recipient's STOMP `MESSAGE` have the same `id`, `conversationId` and `content`. Success prints `Tiempo real OK` and the message ID. Both checks upload a small binary file, compare downloaded bytes and verify the unread count after marking the message as read. The group check also verifies that a removed member cannot download the attachment. The realtime check compares the attachment IDs received over REST and STOMP. Test accounts and files remain in the local environment. For an isolated run, use the [Testcontainers instructions](../README.md#pruebas).

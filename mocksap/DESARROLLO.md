@@ -2,7 +2,7 @@
 
 Requisitos: Docker Desktop abierto y un JDK 21. El Maven Wrapper del repositorio descarga Maven y sus dependencias cuando sea necesario.
 
-Desde esta carpeta ejecuta:
+En un clon nuevo, ejecuta `node setup.mjs` desde la raíz del repositorio. Después, desde la carpeta `mocksap`, ejecuta:
 
 ```powershell
 .\start-dev.ps1
@@ -14,7 +14,7 @@ El script selecciona un JDK 21 instalado en Eclipse Adoptium o en la carpeta `.j
 .\start-dev.ps1 -JavaHome 'C:\ruta\al\jdk-21'
 ```
 
-El `.env` local contiene la conexion a PostgreSQL y una clave JWT aleatoria. Git lo ignora. En otra instalacion, copia `.env.example` a `.env` y sustituye el marcador de `JWT_SECRET` por una clave Base64 aleatoria de 64 bytes. No cambies esa clave en cada arranque: los tokens firmados anteriormente dejarian de ser validos.
+El script de configuración genera una contraseña para PostgreSQL y un secreto JWT de 64 bytes en Base64. Si ya existe `.env`, lo conserva. Mantén la contraseña del volumen de PostgreSQL existente. Para reutilizar archivos de una instalación anterior, configura `ATTACHMENT_PATH` con su directorio original, por ejemplo `C:/mocksap-data/attachments`.
 
 Comprueba el backend en <http://localhost:8080/api/actuator/health>; debe responder `status: UP`. La URL base de la API es `http://localhost:8080/api`.
 
