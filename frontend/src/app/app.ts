@@ -7,12 +7,20 @@ import { RouterOutlet } from '@angular/router';
   template: `
     <div class="app-shell">
       <main class="app-main mx-auto my-8 max-w-6xl px-4 sm:my-12 sm:px-6 has-[app-chat-page]:max-w-7xl">
-        <p class="brand">MockSap</p>
+        <p class="brand"><img src="mocksap.svg" width="30" height="30" alt="">MockSap</p>
         <router-outlet />
       </main>
     </div>
   `,
   styles: `
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: .5rem;
+      font-size: 1.125rem;
+      letter-spacing: -.03em;
+    }
+
     .app-shell {
       display: flex;
       flex-direction: column;

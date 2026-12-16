@@ -4,7 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { finalize } from 'rxjs';
 import { AuthService, type User } from '../../core/auth/auth';
-import { ChatApi, type GroupDetails, type GroupMember } from '../../core/chat/chat-api';
+import { ChatApi, type GroupDetails, type GroupMember, type Presence } from '../../core/chat/chat-api';
 import { Avatar } from '../../shared/avatar';
 
 interface MembershipChange {
@@ -96,8 +96,9 @@ interface MembershipChange {
         <ul aria-label="Integrantes del grupo" class="mt-2 mb-0 grid list-none gap-1 p-0">
           @for (member of group.members; track member.userId) {
             @let displayName = member.displayName?.trim();
+            @let online = statuses().get(member.userId)?.online;
             <li class="flex min-w-0 flex-wrap items-center gap-2 rounded-lg bg-surface px-3 py-2">
-              <app-avatar class="h-7 basis-7" [label]="displayName || member.username" [url]="member.avatarUrl" />
+              <app-avatar class="h-7 basis-7" [online]="!!online" [label]="displayName || member.username" [url]="member.avatarUrl" />
               <div class="min-w-0 flex-1 basis-24 wrap-break-word">
                 <span class="block text-sm font-semibold">
                   {{ displayName || '@' + member.username }}
@@ -105,6 +106,7 @@ interface MembershipChange {
                     <span class="font-normal text-muted">(Tú)</span>
                   }
                 </span>
+                @if (online) { <small class="text-xs font-medium text-green-700">En línea</small> }
                 @if (displayName) {
                   <span class="block text-xs text-muted">{{ '@' + member.username }}</span>
                 }
@@ -139,6 +141,8 @@ interface MembershipChange {
 })
 export class GroupMembers implements OnInit {
   readonly conversationId = input.required<string>();
+  readonly statuses = input<ReadonlyMap<string, Presence>>(new Map());
+  readonly membersLoaded = output<void>();
   readonly leaving = input(false);
   readonly leaveError = input('');
   readonly leaveRequested = output<void>();
@@ -183,7 +187,10 @@ export class GroupMembers implements OnInit {
       takeUntilDestroyed(this.destroyRef),
       finalize(() => this.loading.set(false)),
     ).subscribe({
-      next: (details) => this.details.set(details),
+      next: (details) => {
+        this.details.set(details);
+        this.membersLoaded.emit();
+      },
       error: (error: unknown) => {
         const status = error instanceof HttpErrorResponse ? error.status : null;
         const accessLost = status === 403 || status === 404;

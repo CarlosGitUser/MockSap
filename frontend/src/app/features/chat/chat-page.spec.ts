@@ -7,7 +7,8 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { Subject } from 'rxjs';
 import { routes } from '../../app.routes';
 import { AuthService, authInterceptor } from '../../core/auth/auth';
-import type { Conversation, CreateGroupResponse, GroupDetails, Message } from '../../core/chat/chat-api';
+import type { Conversation, CreateGroupResponse, GroupDetails, Message, Presence } from '../../core/chat/chat-api';
+import { ChatPresence } from '../../core/chat/chat-presence';
 import { ChatRealtimeService, type ChatConnectionStatus } from '../../core/chat/chat-realtime';
 import { ChatPage } from './chat-page';
 
@@ -24,6 +25,8 @@ const conversation: Conversation = {
   createdBy: { id: 'user-2', username: 'carlos', displayName: 'Carlos' },
   createdAt: '2026-11-13T20:00:00Z',
   otherParticipant: user,
+  lastMessage: null,
+  unreadCount: 0,
 };
 const createdGroup: Conversation = {
   ...conversation,
@@ -43,11 +46,13 @@ const groupResponse: CreateGroupResponse = {
 describe('Chat routes', () => {
   let requests: HttpTestingController;
   let deliveries: Subject<Message>;
+  let presenceChanges: Subject<Presence>;
   const connectionStatus = signal<ChatConnectionStatus>('disconnected');
   const connectRealtime = vi.fn(() => expect(deliveries.observed).toBe(true));
 
   beforeEach(() => {
     deliveries = new Subject<Message>();
+    presenceChanges = new Subject<Presence>();
     connectionStatus.set('disconnected');
     connectRealtime.mockClear();
     TestBed.configureTestingModule({
@@ -59,9 +64,9 @@ describe('Chat routes', () => {
     });
     TestBed.overrideComponent(ChatPage, {
       set: {
-        providers: [{
+        providers: [ChatPresence, {
           provide: ChatRealtimeService,
-          useValue: { messages$: deliveries.asObservable(), status: connectionStatus, connect: connectRealtime },
+          useValue: { presence$: presenceChanges, messages$: deliveries.asObservable(), status: connectionStatus, connect: connectRealtime },
         }],
       },
     });
@@ -78,10 +83,16 @@ describe('Chat routes', () => {
     await restore;
   }
 
-  async function render(harness: RouterTestingHarness) {
+  async function render(harness: RouterTestingHarness, confirmReads = true) {
     await Promise.resolve();
     harness.detectChanges();
     await harness.fixture.whenStable();
+    if (confirmReads) {
+      for (const read of requests.match(req => req.method === 'POST' && req.url.endsWith('/read'))) {
+        expect(read.request.body.lastReadMessageId).toBeTruthy();
+        if (!read.cancelled) read.flush(null, { status: 204, statusText: 'No Content' });
+      }
+    }
     return harness.routeNativeElement!;
   }
 
@@ -763,6 +774,87 @@ describe('Chat routes', () => {
     await render(harness);
   }
 
+  it('shows live presence on direct avatars and falls back to the chat label during a drop', async () => {
+    const { harness, page } = await openComposer(currentUserToken);
+    await changeConnectionStatus(harness, 'connected');
+    presenceChanges.next({ userId: user.id, online: true, lastSeenAt: null });
+    await render(harness);
+    expect(page.querySelector('.chat-summary app-avatar.online')).toBeTruthy();
+    expect(page.querySelector('.conversation-header p')?.textContent).toBe('En línea');
+    presenceChanges.next({ userId: user.id, online: false, lastSeenAt: '2026-11-14T12:00:00Z' });
+    await render(harness);
+    expect(page.querySelector('.chat-summary app-avatar.online')).toBeNull();
+    expect(page.querySelector('.conversation-header p')?.textContent).toContain('Última conexión');
+    await changeConnectionStatus(harness, 'reconnecting');
+    expect(page.querySelector('.conversation-header p')?.textContent).toBe('Chat directo');
+  });
+
+  it('keeps the latest preview for out-of-order messages and refreshes unread counts on reconnect', async () => {
+    await restoreSession(currentUserToken);
+    const harness = await RouterTestingHarness.create('/chat');
+    const lastMessage = { ...realtimeMessage(1), type: 'TEXT' as const };
+    requests.expectOne('/api/conversations').flush([{ ...conversation, lastMessage, unreadCount: 1 }]);
+    const page = await render(harness, false);
+    deliveries.next(realtimeMessage(3));
+    deliveries.next(realtimeMessage(2));
+    deliveries.next(realtimeMessage(1));
+    await render(harness, false);
+    expect(page.querySelector('.chat-summary small')?.textContent).toBe('Mensaje 3');
+    expect(page.querySelector('.chat-summary b')?.textContent).toBe('3');
+    deliveries.next({ ...realtimeMessage(4), senderId: currentUserId });
+    deliveries.next({ ...realtimeMessage(5), senderId: null, type: 'SYSTEM' });
+    await render(harness, false);
+    expect(page.querySelector('.chat-summary b')?.textContent).toBe('3');
+    await changeConnectionStatus(harness, 'reconnecting');
+    connectionStatus.set('connected');
+    await render(harness, false);
+    requests.expectOne('/api/presence').flush([]);
+    requests.expectOne('/api/conversations').flush([{
+      ...conversation, lastMessage: { ...realtimeMessage(7), type: 'TEXT' }, unreadCount: 5,
+    }]);
+    await render(harness, false);
+    expect(page.querySelector('.chat-summary small')?.textContent).toBe('Mensaje 7');
+    expect(page.querySelector('.chat-summary b')?.textContent).toBe('5');
+  });
+
+  it('previews files, deduplicates live events and acknowledges only the visible latest message', async () => {
+    await restoreSession(currentUserToken);
+    const harness = await RouterTestingHarness.create('/chat');
+    requests.expectOne('/api/conversations').flush([conversation, createdGroup]);
+    const page = await render(harness, false);
+    const file = { id: 'a', fileName: 'guía.pdf', contentType: 'application/pdf', sizeBytes: 8 };
+    const message: Message = { ...realtimeMessage(3, createdGroup.id), senderUsername: 'ana',
+      type: 'ATTACHMENT', attachments: [file], content: '' };
+    deliveries.next(message);
+    deliveries.next(message);
+    await render(harness, false);
+    const row = page.querySelector<HTMLButtonElement>('.chat-summary')!;
+    expect(row.textContent).toContain('ana: 📎 guía.pdf');
+    expect(row.querySelector('b')?.textContent).toBe('1');
+    const url = groupDetailsUrl + '/read';
+    requests.expectNone(url);
+    row.click();
+    requests.expectOne(groupDetailsUrl + '/messages?limit=30').flush({
+      items: [{ ...message, messageId: message.id }], hasMore: false, nextBefore: null,
+    });
+    await render(harness, false);
+    const first = requests.expectOne({ method: 'POST', url });
+    expect(first.request.body).toEqual({ lastReadMessageId: message.id });
+    deliveries.next(realtimeMessage(4, createdGroup.id));
+    await render(harness, false);
+    requests.expectNone(url);
+    first.flush(null);
+    const second = requests.expectOne(url);
+    expect(second.request.body.lastReadMessageId).toBe('message-4');
+    second.flush(null, { status: 500, statusText: 'Error' });
+    await render(harness, false);
+    expect(row.querySelector('b')?.textContent).toBe('1');
+    row.click();
+    requests.expectOne(url).flush(null);
+    await render(harness, false);
+    expect(row.querySelector('b')).toBeNull();
+  });
+
   it('reuses the pending initial list to confirm a group mentioned by STOMP', async () => {
     await restoreSession(currentUserToken);
     const harness = await RouterTestingHarness.create('/chat');
@@ -773,7 +865,7 @@ describe('Chat routes', () => {
 
     initial.flush([conversation, createdGroup]);
     const page = await render(harness);
-    expect(listedChatNames(page)).toEqual(['Ana', 'Equipo']);
+    expect(listedChatNames(page)).toEqual(['Equipo', 'Ana']);
     await openListedGroup(harness, page);
 
     expect(messageContents(page)).toEqual(['Mensaje 1', 'Mensaje 2']);
@@ -967,8 +1059,14 @@ describe('Chat routes', () => {
   }
 
   async function changeConnectionStatus(harness: RouterTestingHarness, status: ChatConnectionStatus) {
+    const reconnect = connectionStatus() === 'reconnecting' && status === 'connected';
     connectionStatus.set(status);
     await render(harness);
+    if (status === 'connected') requests.expectOne('/api/presence').flush([]);
+    if (reconnect) {
+      requests.expectOne('/api/conversations').flush([]);
+      await render(harness);
+    }
   }
 
   it('recovers multiple pages after a drop, deduplicates STOMP and retains the older history cursor', async () => {
@@ -1317,9 +1415,37 @@ describe('Chat routes', () => {
     expect(draftField(page).value).toBe('');
   });
 
+  it('uploads a file without text and downloads it through the authenticated client', async () => {
+    const { harness, page } = await openComposer();
+    const picker = page.querySelector<HTMLInputElement>('input[type=file]')!;
+    const file = new File(['pdf'], 'guía.pdf', { type: 'application/pdf' });
+    Object.defineProperty(picker, 'files', { value: [file] });
+    picker.dispatchEvent(new Event('change'));
+    await render(harness);
+    submitMessage(page);
+    const upload = requests.expectOne('/api/conversations/' + conversation.id + '/attachments');
+    expect(upload.request.method).toBe('POST');
+    expect(upload.request.body.get('file').name).toBe(file.name);
+    expect(upload.request.body.has('content')).toBe(false);
+    upload.flush({
+      id: 'message-1', conversationId: conversation.id, senderId: user.id,
+      type: 'ATTACHMENT', content: '', createdAt: conversation.createdAt,
+      attachments: [{ id: 'a1', fileName: file.name, contentType: file.type, sizeBytes: file.size }],
+    });
+    await render(harness);
+    const button = page.querySelector<HTMLButtonElement>('.message-bubble button')!;
+    expect(button.textContent).toContain(file.name);
+    button.click();
+    const download = requests.expectOne('/api/attachments/a1');
+    expect(download.request.responseType).toBe('blob');
+    download.flush(null, { status: 404, statusText: 'Not Found' });
+    await render(harness);
+    expect(page.textContent).toContain('No se pudo descargar');
+  });
+
   it('blocks blank and repeated submissions and only shows the confirmed message', async () => {
     const { harness, page } = await openComposer();
-    const sendButton = draftField(page).form!.querySelector('button')!;
+    const sendButton = draftField(page).form!.querySelector<HTMLButtonElement>('button[type=submit]')!;
     expect(sendButton.disabled).toBe(true);
     enterDraft(page, '  \n ');
     submitMessage(page);

@@ -3,7 +3,25 @@ import { Injectable, inject } from '@angular/core';
 import { map } from 'rxjs';
 import type { User } from '../auth/auth';
 
+export interface Presence {
+  userId: string;
+  online: boolean;
+  lastSeenAt: string | null;
+}
+
+export interface LastMessage {
+  id: string;
+  senderId: string | null;
+  senderUsername?: string | null;
+  type: 'TEXT' | 'ATTACHMENT' | 'SYSTEM';
+  content: string;
+  createdAt: string;
+  fileName?: string | null;
+}
+
 export interface Conversation {
+  lastMessage: LastMessage | null;
+  unreadCount: number;
   id: string;
   type: 'DIRECT' | 'GROUP';
   name: string;
@@ -54,7 +72,19 @@ export interface PatchGroupResponse {
 
 type AddedGroupMember = Omit<User, 'displayName'> & { displayName: string | null };
 
-export interface Message {
+export interface Attachment {
+  id: string;
+  fileName: string;
+  contentType: string | null;
+  sizeBytes: number;
+}
+
+interface MessageDetails {
+  type?: 'TEXT' | 'SYSTEM' | 'ATTACHMENT';
+  attachments?: Attachment[];
+}
+
+export interface Message extends MessageDetails {
   id: string;
   conversationId: string;
   senderId: string | null;
@@ -63,7 +93,7 @@ export interface Message {
   createdAt: string;
 }
 
-interface HistoryMessage {
+interface HistoryMessage extends MessageDetails {
   messageId: string;
   senderId: string | null;
   senderUsername: string | null;
@@ -91,6 +121,10 @@ export class ChatApi {
 
   searchUsers(prefix: string) {
     return this.http.get<User[]>('/api/users', { params: { search: prefix } });
+  }
+
+  listPresence() {
+    return this.http.get<Presence[]>('/api/presence');
   }
 
   listConversations() {
@@ -132,6 +166,11 @@ export class ChatApi {
     return this.http.put<void>(`${conversationsUrl}/${id}/members/${memberId}/admin`, null);
   }
 
+  markRead(conversationId: string, lastReadMessageId: string) {
+    const id = encodeURIComponent(conversationId);
+    return this.http.post<void>(`${conversationsUrl}/${id}/read`, { lastReadMessageId });
+  }
+
   getMessageHistory(conversationId: string, before?: string) {
     const id = encodeURIComponent(conversationId);
     const params: Record<string, string> = { limit: '30' };
@@ -147,6 +186,17 @@ export class ChatApi {
         })),
       })),
     );
+  }
+
+  upload(conversationId: string, file: File, content: string) {
+    const body = new FormData();
+    body.append('file', file);
+    if (content.trim()) body.append('content', content);
+    return this.http.post<Message>(`${conversationsUrl}/${encodeURIComponent(conversationId)}/attachments`, body);
+  }
+
+  download(id: string) {
+    return this.http.get(`/api/attachments/${encodeURIComponent(id)}`, { responseType: 'blob' });
   }
 
   sendMessage(conversationId: string, content: string) {

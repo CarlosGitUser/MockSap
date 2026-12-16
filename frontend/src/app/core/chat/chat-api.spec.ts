@@ -18,6 +18,8 @@ const conversation: Conversation = {
   createdBy: user,
   createdAt: '2026-11-13T20:00:00Z',
   otherParticipant: user,
+  lastMessage: null,
+  unreadCount: 0,
 };
 const groupId = 'group/1';
 const invitee = { id: 'user/2', username: 'luz', displayName: null };

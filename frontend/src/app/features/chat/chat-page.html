@@ -1,0 +1,244 @@
+<header class="mb-3 shrink-0 items-center justify-between gap-4 md:flex"
+  [class.flex]="!selected()" [class.hidden]="!!selected()">
+  <h1 #chatsHeading tabindex="-1" class="m-0 text-3xl font-semibold tracking-tight">Chats</h1>
+  <a routerLink="/account" class="button-secondary">
+    Mi cuenta
+  </a>
+</header>
+
+<div class="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-4
+  md:grid-cols-[18rem_minmax(0,1fr)] lg:grid-cols-[20rem_minmax(0,1fr)]">
+  <aside class="box-border max-h-full min-w-0 content-start self-start overflow-auto overscroll-contain
+    rounded-2xl bg-surface p-3 ring-1 ring-divider md:grid"
+    aria-label="Conversaciones y búsqueda"
+    [class.grid]="!selected()" [class.hidden]="!!selected()">
+    <button #groupCreateButton type="button" class="mb-3 flex items-center justify-center gap-2"
+      [attr.aria-expanded]="groupFormOpen()"
+      [attr.aria-controls]="groupFormOpen() ? 'group-creator' : null"
+      [disabled]="groupFormOpen() || !!pendingGroupId()"
+      (click)="groupFormOpen.set(true)">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+        Nuevo grupo
+      </button>
+    @if (groupFormOpen()) {
+      <app-group-create class="mb-3 block" (created)="openCreatedGroup($event)"
+        (cancelled)="closeGroupForm()" />
+    }
+
+    <section class="min-w-0 bg-accent-subtle p-3" aria-labelledby="search-title">
+      <h2 id="search-title" class="mt-0 mb-3 text-base font-semibold">Buscar usuarios</h2>
+      <form class="grid gap-2" (ngSubmit)="search()">
+        <label for="user-prefix" class="text-sm text-muted">Nombre de usuario</label>
+        <div class="flex gap-2">
+          <input id="user-prefix" name="prefix" type="search" [(ngModel)]="prefix"
+            [readOnly]="searching() || !!opening()" autocomplete="off" placeholder="Ej. ana"
+            class="w-0 min-w-0 flex-1 placeholder:text-muted">
+          <button type="submit" [disabled]="!prefix.trim() || searching() || !!opening()">Buscar</button>
+        </div>
+      </form>
+      @if (searching()) {
+        <p role="status" class="mt-3 mb-0 text-sm text-muted">Buscando usuarios…</p>
+      }
+      @if (searchError()) {
+        <p role="alert" class="mt-3 mb-0 rounded-lg bg-danger-soft px-3 py-2 text-sm">{{ searchError() }}</p>
+      }
+      @if (users(); as results) {
+        @if (results.length) {
+          <ul class="mt-3 mb-0 grid list-none gap-1 p-0" aria-label="Resultados de búsqueda">
+            @for (user of results; track user.id) {
+              @let name = (user.displayName || '').trim() || user.username;
+              <li class="min-w-0">
+                <button #resultButton type="button" [disabled]="!!opening()"
+                  (click)="openDirect(user, resultButton)" class="sidebar-row search-result">
+                  <app-avatar [label]="name" [url]="user.avatarUrl" />
+                  <span class="min-w-0 flex-1">
+                    <span class="block truncate font-semibold">{{ name }}</span>
+                    <span class="block truncate text-sm text-muted">
+                      {{ opening() === user.id ? 'Abriendo…' : '@' + user.username }}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            }
+          </ul>
+        } @else {
+          <p role="status" class="mt-3 mb-0 text-sm text-muted">No se encontraron usuarios.</p>
+        }
+      }
+    </section>
+
+    <section class="mt-5 min-w-0 p-0" aria-labelledby="conversations-title">
+      <h2 id="conversations-title" class="mt-0 mb-2 px-2 text-base font-semibold">Conversaciones</h2>
+      @if (groupAccessMessage()) {
+        <p role="alert" class="mt-0 mb-2 rounded-lg bg-danger-soft px-3 py-2 text-sm">{{ groupAccessMessage() }}</p>
+      }
+      @if (loading()) {
+        <p role="status" class="m-0 px-2 py-3 text-sm text-muted">{{
+          pendingGroupId() ? 'Abriendo el grupo…' : 'Cargando conversaciones…'
+        }}</p>
+      } @else if (listError()) {
+        <div class="rounded-xl bg-danger-soft p-3">
+          <p role="alert" class="mt-0 mb-2 text-sm">{{
+            pendingGroupId() ? 'El grupo se creó, pero no se pudo abrir. Reintenta cargar la lista.'
+              : 'No se pudieron cargar las conversaciones.'
+          }}</p>
+          <button type="button" class="button-secondary" (click)="loadConversations()">Reintentar</button>
+        </div>
+      } @else if (!conversations().length) {
+        <p class="m-0 rounded-xl bg-canvas p-3 text-sm text-muted">Busca un usuario para iniciar una conversación.</p>
+      }
+      @if (conversations().length) {
+        <ul class="m-0 grid list-none gap-1 p-0" aria-labelledby="conversations-title">
+          @for (conversation of conversations(); track conversation.id) {
+            @let label = conversationLabel(conversation);
+            @let online = presence.statuses().get(conversation.otherParticipant?.id ?? '')?.online;
+            <li class="min-w-0">
+              <button #chatButton type="button" (click)="selectConversation(conversation.id, chatButton)"
+                [attr.aria-pressed]="selectedId() === conversation.id" [disabled]="!!opening()" class="sidebar-row chat-summary">
+                <app-avatar [label]="label" [url]="conversationAvatarUrl(conversation)" [online]="!!online" />
+                @if (online) { <em class="sr-only">En línea</em> }
+                <span class="min-w-0 truncate">{{ label }}</span>
+                @if (conversation.lastMessage; as last) {
+                  <time class="text-xs text-muted" [attr.datetime]="last.createdAt">{{ summaryTime(last.createdAt) }}</time>
+                  <small class="min-w-0 truncate text-muted">{{ preview(conversation, last) }}</small>
+                }
+                @if (conversation.unreadCount > 0) {
+                  <b class="rounded-full bg-accent px-2 py-0.5 text-center text-xs text-white"
+                     [attr.aria-label]="conversation.unreadCount + ' sin leer'">{{ conversation.unreadCount }}</b>
+                }
+              </button>
+            </li>
+          }
+        </ul>
+      }
+    </section>
+  </aside>
+
+  <section class="min-h-0 min-w-0 flex-col rounded-2xl p-3 ring-1 ring-divider sm:p-5 md:flex"
+    [class.hidden]="!selected()" [class.flex]="!!selected()" aria-live="polite">
+    @if (selected(); as conversation) {
+      @let label = conversationLabel(conversation);
+      <header class="conversation-header mb-2 flex shrink-0 flex-wrap items-center justify-between gap-3 pb-3">
+        <div class="flex min-w-0 flex-auto items-center gap-3">
+          <app-avatar class="avatar-accent conversation-avatar"
+            [online]="!!presence.statuses().get(conversation.otherParticipant?.id ?? '')?.online"
+            [label]="label" [url]="conversationAvatarUrl(conversation)" />
+          <div class="min-w-0">
+            <h2 #conversationHeading tabindex="-1"
+              class="m-0 wrap-break-word text-xl font-semibold">{{ label }}</h2>
+            <p class="m-0 text-sm text-muted">{{ conversation.type === 'GROUP' ? 'Grupo' : presence.statusLabel(conversation.otherParticipant?.id) }}</p>
+          </div>
+        </div>
+        <button type="button" class="button-secondary md:hidden" (click)="backToChats()">
+          Volver a chats
+        </button>
+        @if (conversation.type === 'GROUP') {
+          <button type="button" class="button-secondary"
+            [attr.aria-expanded]="groupMembersOpen()"
+            [attr.aria-controls]="groupMembersOpen() ? 'group-members-panel' : null"
+            (click)="groupMembersOpen.set(!groupMembersOpen())">Integrantes</button>
+        }
+      </header>
+      @if (conversation.type === 'GROUP' && groupMembersOpen()) {
+        @let leave = groupLeaves()[conversation.id];
+        <app-group-members class="mb-2 block min-w-0 shrink-0" [conversationId]="conversation.id"
+          [statuses]="presence.statuses()" (membersLoaded)="presence.refresh()"
+          [leaving]="leave?.pending ?? false" [leaveError]="leave?.error ?? ''"
+          (leaveRequested)="leaveGroup(conversation.id)"
+          (accessLost)="removeUnavailableGroup(conversation.id)" />
+      }
+      <div #historyViewport (scroll)="readVisible()" (document:visibilitychange)="readVisible()" class="chat-history min-h-0 flex-1 overflow-y-auto px-1 py-1"
+        role="region" aria-label="Historial de mensajes" tabindex="0">
+        @if (history()[conversation.id]; as state) {
+          @if (state.loading && !state.loaded) {
+            <p role="status" class="text-sm">Cargando mensajes…</p>
+          }
+          @if (state.error) {
+            <p role="alert" class="text-sm">No se pudieron cargar los mensajes.</p>
+            <button type="button" class="button-secondary" [disabled]="state.loading"
+              (click)="loadHistory(conversation.id, state.loaded)">Reintentar historial</button>
+          } @else if (state.hasMore) {
+            <button type="button" class="button-secondary" [disabled]="state.loading"
+              (click)="loadHistory(conversation.id, true)">
+              {{ state.loading ? 'Cargando mensajes…' : 'Cargar mensajes anteriores' }}
+            </button>
+          }
+          @if (state.loaded && !messages()[conversation.id]?.length) {
+            <p class="text-sm text-muted">Aún no hay mensajes.</p>
+          }
+        }
+        @if (messages()[conversation.id]?.length) {
+          <ul aria-label="Mensajes" class="grid list-none grid-cols-[minmax(0,1fr)] gap-3 p-0">
+            @for (message of messages()[conversation.id]; track message.id) {
+              @let kind = messageKind(message);
+              <li class="message-bubble" [attr.data-kind]="kind">
+                <p class="message-author m-0 mb-1 text-xs font-semibold">{{ messageAuthor(message, kind) }}</p>
+                @if (message.content) {
+                  <p class="message-content m-0 whitespace-pre-wrap">{{ message.content }}</p>
+                }
+                @for (file of message.attachments; track file.id) {
+                  <button type="button" class="button-secondary mt-1 flex max-w-full items-center gap-2 text-left"
+                    [disabled]="downloads()[file.id] === 'pending'" (click)="download(conversation.id, file)">
+                    <span class="min-w-0">
+                      <strong class="block">{{ file.fileName }}</strong>
+                      <span class="text-xs">{{ fileSize(file.sizeBytes) }} · {{ downloads()[file.id] === 'pending' ? 'Descargando…' : 'Descargar' }}</span>
+                    </span>
+                    <span aria-hidden="true">↓</span>
+                  </button>
+                  @if (downloads()[file.id] === 'failed') {
+                    <p role="alert" class="m-0 text-sm">No se pudo descargar el archivo.</p>
+                  }
+                }
+                @if (messageTime(message.createdAt); as time) {
+                  <time class="message-time mt-1 block text-xs text-muted" [attr.datetime]="message.createdAt">
+                    {{ time }}
+                  </time>
+                }
+              </li>
+            }
+          </ul>
+        }
+      </div>
+      <form class="chat-composer mt-2 grid shrink-0 gap-2 pt-2" (ngSubmit)="sendMessage(conversation.id)">
+        @let selected = files()[conversation.id];
+        <div class="flex min-w-0 items-center justify-between gap-2">
+          <label for="message-draft" class="text-sm font-medium">Mensaje</label>
+          @if ((drafts()[conversation.id]?.length ?? 0) >= 220) {
+            <small class="text-muted">{{ drafts()[conversation.id]?.length }}/255</small>
+          }
+          <input type="file" hidden #picker (change)="selectFile(conversation.id, picker.files?.[0]); picker.value = ''">
+          @if (selected) {
+            <span class="truncate text-sm" [title]="selected.name">{{ selected.name }} · {{ fileSize(selected.size) }}</span>
+          }
+          <button type="button" class="button-secondary flex items-center gap-2 shrink-0 text-sm" [disabled]="sendingId() === conversation.id"
+            (click)="selected ? selectFile(conversation.id) : picker.click()">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path d="M21 11.5 12 20.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.2-8.2"/>
+              </svg>
+              {{ selected ? 'Quitar archivo' : 'Adjuntar' }}
+          </button>
+        </div>
+        <div class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
+          <textarea id="message-draft" name="message" rows="2" maxlength="255" placeholder="Escribe un mensaje…"
+            class="min-w-0 resize-y"
+            [ngModel]="drafts()[conversation.id] ?? ''"
+            (ngModelChange)="updateDraft(conversation.id, $event)"
+            [readOnly]="sendingId() === conversation.id"></textarea>
+          <button type="submit" class="px-4" [disabled]="!!sendingId() || (!selected && !drafts()[conversation.id]?.trim())">
+            {{ sendingId() ? 'Enviando…' : 'Enviar' }}
+          </button>
+        </div>
+        @if (sendErrors()[conversation.id]) {
+          <p role="alert" class="m-0 text-sm">{{ sendErrors()[conversation.id] }}</p>
+        }
+      </form>
+    } @else {
+      <div class="grid min-h-0 flex-1 place-content-center justify-items-center gap-3 text-center">
+        <span class="empty-chat-waves" aria-hidden="true"></span>
+        <p class="m-0 text-muted">Selecciona una conversación para abrirla.</p>
+      </div>
+    }
+  </section>
+</div>

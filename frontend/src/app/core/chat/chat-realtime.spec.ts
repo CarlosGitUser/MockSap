@@ -35,10 +35,10 @@ class TestWebSocket {
     this.onmessage?.(new MessageEvent('message', { data: frame }));
   }
 
-  deliverMessage(body: string): void {
-    const subscribe = this.frames.find((frame) => frame.startsWith('SUBSCRIBE\n'));
+  deliverMessage(body: string, destination = '/user/queue/messages'): void {
+    const subscribe = this.frames.find((frame) => frame.startsWith('SUBSCRIBE\n') && frame.includes(destination));
     const subscriptionId = subscribe?.match(/^id:(.+)$/mu)?.[1];
-    this.receive(`MESSAGE\nsubscription:${subscriptionId}\ndestination:/user/queue/messages\n\n${body}\0`);
+    this.receive(`MESSAGE\nsubscription:${subscriptionId}\ndestination:${destination}\n\n${body}\0`);
   }
 
   close(): void {
@@ -106,11 +106,12 @@ describe('ChatRealtimeService', () => {
 
     expect(socket.frames.filter((frame) => frame.startsWith('SUBSCRIBE\n'))).toEqual([
       expect.stringContaining('destination:/user/queue/messages\n'),
+      expect.stringContaining('destination:/user/queue/presence\n'),
     ]);
     expect(realtime.status()).toBe('connected');
   });
 
-  it('reconnects after a drop with a new token and a single new subscription', async () => {
+  it('reconnects after a drop with a new token and one subscription per queue', async () => {
     const received = vi.fn();
     realtime.messages$.subscribe(received);
     realtime.connect();
@@ -132,9 +133,40 @@ describe('ChatRealtimeService', () => {
     second.acceptStomp();
     second.deliverMessage(JSON.stringify(message));
 
-    expect(second.frames.filter((frame) => frame.startsWith('SUBSCRIBE\n'))).toHaveLength(1);
+    expect(second.frames.filter((frame) => frame.startsWith('SUBSCRIBE\n'))).toHaveLength(2);
     expect(realtime.status()).toBe('connected');
     expect(received).toHaveBeenCalledExactlyOnceWith(message);
+  });
+
+  it('separates presence from chat messages and rejects malformed status frames', async () => {
+    const changed = vi.fn();
+    const message = vi.fn();
+    realtime.presence$.subscribe(changed);
+    realtime.messages$.subscribe(message);
+    realtime.connect();
+    const socket = await openSocket();
+    socket.acceptStomp();
+    const destination = '/user/queue/presence';
+    const event = { userId: 'user-2', online: true, lastSeenAt: null };
+    socket.deliverMessage('{', destination);
+    socket.deliverMessage(JSON.stringify({ ...event, online: 'false' }), destination);
+    socket.deliverMessage(JSON.stringify(event), destination);
+    expect(changed).toHaveBeenCalledExactlyOnceWith(event);
+    expect(message).not.toHaveBeenCalled();
+  });
+
+  it('delivers only attachment messages with complete file metadata', async () => {
+    const received = vi.fn();
+    realtime.messages$.subscribe(received);
+    realtime.connect();
+    const socket = await openSocket();
+    socket.acceptStomp();
+    const attachment = { id: 'a1', fileName: 'guía.pdf', sizeBytes: 15, contentType: 'application/pdf' };
+    const payload = { ...message, type: 'ATTACHMENT', content: '', attachments: [attachment] };
+    socket.deliverMessage(JSON.stringify({ ...payload, attachments: [] }));
+    socket.deliverMessage(JSON.stringify({ ...payload, attachments: [{ id: 'a1' }] }));
+    socket.deliverMessage(JSON.stringify(payload));
+    expect(received).toHaveBeenCalledExactlyOnceWith(payload);
   });
 
   it('ignores malformed JSON and payloads outside the message contract', async () => {

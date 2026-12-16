@@ -2,21 +2,32 @@ import { DOCUMENT, DestroyRef, Injectable, effect, inject, signal } from '@angul
 import { Client } from '@stomp/stompjs';
 import { Subject } from 'rxjs';
 import { AuthService } from '../auth/auth';
-import type { Message } from './chat-api';
+import type { Message, Presence } from './chat-api';
 
 export type ChatConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'error';
 
 const messageDestination = '/user/queue/messages';
 
+function isAttachment(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const { id, fileName, sizeBytes, contentType } = value as Record<string, unknown>;
+  return typeof id === 'string' && !!id && typeof fileName === 'string'
+    && typeof sizeBytes === 'number' && Number.isSafeInteger(sizeBytes) && sizeBytes > 0
+    && (contentType == null || typeof contentType === 'string');
+}
+
 function isChatMessage(value: unknown): value is Message {
   if (!value || typeof value !== 'object') return false;
 
-  const { id, conversationId, senderId, senderUsername, content, createdAt } =
+  const { id, conversationId, senderId, senderUsername, content, createdAt, type, attachments } =
     value as Record<string, unknown>;
   return typeof id === 'string' && id.length > 0
     && typeof conversationId === 'string' && conversationId.length > 0
     && (senderId === null || typeof senderId === 'string')
     && (senderUsername == null || typeof senderUsername === 'string')
+    && (type == null || type === 'SYSTEM' || type === 'TEXT' || type === 'ATTACHMENT')
+    && (attachments == null || (Array.isArray(attachments) && attachments.every(isAttachment)))
+    && (type !== 'ATTACHMENT' || (Array.isArray(attachments) && attachments.length > 0))
     && typeof content === 'string'
     && typeof createdAt === 'string' && Number.isFinite(Date.parse(createdAt));
 }
@@ -26,6 +37,8 @@ export class ChatRealtimeService {
   private readonly auth = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly document = inject(DOCUMENT);
+  private readonly presenceChanges = new Subject<Presence>();
+  readonly presence$ = this.presenceChanges.asObservable();
   private readonly incomingMessages = new Subject<Message>();
   private readonly connectionStatus = signal<ChatConnectionStatus>('disconnected');
   private readonly client: Client;
@@ -50,6 +63,7 @@ export class ChatRealtimeService {
         }
 
         this.client.subscribe(messageDestination, (frame) => this.receive(frame.body));
+        this.client.subscribe('/user/queue/presence', frame => this.receivePresence(frame.body));
         this.connectionStatus.set('connected');
       },
       onWebSocketClose: () => {
@@ -66,6 +80,7 @@ export class ChatRealtimeService {
     this.destroyRef.onDestroy(() => {
       this.close('disconnected');
       this.incomingMessages.complete();
+      this.presenceChanges.complete();
     });
   }
 
@@ -97,6 +112,21 @@ export class ChatRealtimeService {
 
   private isActiveSession(): boolean {
     return this.client.active && !this.destroyRef.destroyed && this.auth.currentUserId() === this.userId;
+  }
+
+  private receivePresence(body: string) {
+    if (!this.isActiveSession()) return;
+    let value: unknown;
+    try {
+      value = JSON.parse(body);
+    } catch {
+      return;
+    }
+    if (!value || typeof value !== 'object') return;
+    const { userId, online, lastSeenAt } = value as Record<string, unknown>;
+    if (typeof userId !== 'string' || !userId || typeof online !== 'boolean') return;
+    if (lastSeenAt !== null && (typeof lastSeenAt !== 'string' || !Number.isFinite(Date.parse(lastSeenAt)))) return;
+    this.presenceChanges.next({ userId, online, lastSeenAt });
   }
 
   private receive(body: string): void {
